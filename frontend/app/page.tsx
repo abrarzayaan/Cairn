@@ -41,18 +41,18 @@ function ChapterRow({ note }: { note: WorkspaceNote }) {
           {note.title}
         </Link>
         <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-text-tertiary">
-          {note.book_title && note.book_slug ? (
-            <Link
-              href={`/u/${note.author_username}/books/${note.book_slug}`}
-              className="truncate text-accent hover:underline"
-            >
-              {note.book_title} &middot; Ch.{" "}
-              {String(note.sequence || 1).padStart(2, "0")}
-            </Link>
-          ) : (
-            <span>Standalone note</span>
+          {note.book_title && note.book_slug && (
+            <>
+              <Link
+                href={`/u/${note.author_username}/books/${note.book_slug}`}
+                className="truncate text-accent hover:underline"
+              >
+                {note.book_title} &middot; Ch.{" "}
+                {String(note.sequence || 1).padStart(2, "0")}
+              </Link>
+              <span>&middot;</span>
+            </>
           )}
-          <span>&middot;</span>
           <Link
             href={`/u/${note.author_username}`}
             className="hover:text-text-primary hover:no-underline"
@@ -121,15 +121,11 @@ export default function HomePage() {
     return (
       <div className="mx-auto max-w-5xl space-y-12 py-4">
         {/* Centered Hero */}
-        <section className="mx-auto max-w-2xl space-y-4 text-center">
+        <section className="mx-auto max-w-2xl space-y-5 pt-2 text-center">
           <h1 className="text-2xl font-bold tracking-tight text-text-primary sm:text-3xl">
-            Linked documentation &amp; knowledge books for developers.
+            Linked notes for developers.
           </h1>
-          <p className="text-base leading-relaxed text-text-secondary">
-            Write structured notes, organize chapters into sequential books, and
-            trace prerequisite reading paths across your personal desk.
-          </p>
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center justify-center gap-3">
             <Button asChild size="lg" variant="primary">
               <Link href="/login" className="hover:no-underline">
                 Sign in with GitHub
@@ -139,7 +135,7 @@ export default function HomePage() {
             <Button asChild size="lg" variant="secondary">
               <Link href="/search" className="hover:no-underline">
                 <Compass className="h-4 w-4" />
-                Explore Docs
+                Explore
               </Link>
             </Button>
           </div>
@@ -152,7 +148,7 @@ export default function HomePage() {
               Published Books
             </h2>
             <Link
-              href="/search?type=book"
+              href="/search?type=books"
               className="text-xs font-medium text-accent hover:underline"
             >
               View all &rarr;
@@ -166,13 +162,10 @@ export default function HomePage() {
               ))}
             </div>
           ) : (
-            <Card variant="ghost" className="p-8 text-center">
-              <BookOpen className="mx-auto mb-2 h-6 w-6 text-text-tertiary" />
-              <p className="text-sm font-medium text-text-primary">
+            <Card variant="ghost" className="p-6 text-center">
+              <BookOpen className="mx-auto mb-2 h-5 w-5 text-text-tertiary" />
+              <p className="text-sm text-text-tertiary">
                 No published books yet
-              </p>
-              <p className="mt-1 text-xs text-text-tertiary">
-                Sign in with GitHub to create and publish the first book.
               </p>
             </Card>
           )}
@@ -201,15 +194,10 @@ export default function HomePage() {
   return (
     <div className="mx-auto max-w-5xl space-y-10">
       {/* Compact Welcome Header */}
-      <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-5">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-text-primary">
-            Welcome back, @{user.username}
-          </h1>
-          <p className="mt-0.5 text-sm text-text-tertiary">
-            Your personal desk, recent edits, and published books.
-          </p>
-        </div>
+      <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border-subtle pb-4">
+        <h1 className="text-xl font-semibold tracking-tight text-text-primary">
+          @{user.username}
+        </h1>
 
         <div className="flex items-center gap-2">
           <Button
@@ -248,14 +236,9 @@ export default function HomePage() {
             </ul>
           </Card>
         ) : (
-          <Card variant="ghost" className="p-6 text-center">
-            <FileText className="mx-auto mb-2 h-5 w-5 text-text-tertiary" />
-            <p className="text-sm font-medium text-text-primary">
-              No recent edits yet
-            </p>
-            <p className="mt-1 text-xs text-text-tertiary">
-              Start writing your first note or chapter to see activity here.
-            </p>
+          <Card variant="ghost" className="p-5 text-center">
+            <FileText className="mx-auto mb-1.5 h-5 w-5 text-text-tertiary" />
+            <p className="text-sm text-text-tertiary">No recent edits</p>
           </Card>
         )}
       </section>
@@ -286,15 +269,10 @@ export default function HomePage() {
             ))}
           </div>
         ) : (
-          <Card variant="ghost" className="p-8 text-center">
-            <BookOpen className="mx-auto mb-2 h-6 w-6 text-text-tertiary" />
-            <p className="text-sm font-medium text-text-primary">
-              Your bookshelf is empty
-            </p>
-            <p className="mt-1 text-xs text-text-tertiary">
-              Create a book to group sequential chapters by topic.
-            </p>
-            <div className="mt-4">
+          <Card variant="ghost" className="p-6 text-center">
+            <BookOpen className="mx-auto mb-2 h-5 w-5 text-text-tertiary" />
+            <p className="text-sm text-text-tertiary">No books yet</p>
+            <div className="mt-3">
               <Button
                 type="button"
                 size="sm"
@@ -302,7 +280,7 @@ export default function HomePage() {
                 onClick={() => setBookModalOpen(true)}
               >
                 <FolderPlus className="h-3.5 w-3.5" />
-                Create your first book
+                New Book
               </Button>
             </div>
           </Card>

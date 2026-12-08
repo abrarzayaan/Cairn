@@ -49,7 +49,7 @@ export default function BookCard({
           ) : (
             <Badge variant="info" size="sm">
               <BookOpen className="h-3 w-3" />
-              <span>Public (Desk)</span>
+              <span>Desk</span>
             </Badge>
           )}
         </div>
@@ -61,13 +61,9 @@ export default function BookCard({
           {book.title}
         </Link>
 
-        {book.description ? (
+        {book.description && (
           <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-text-secondary">
             {book.description}
-          </p>
-        ) : (
-          <p className="mt-1.5 text-xs text-text-tertiary">
-            Sequential documentation book
           </p>
         )}
       </div>
