@@ -3,12 +3,14 @@ from datetime import datetime
 from django.contrib.sessions.backends.db import SessionStore
 from django.core.exceptions import ValidationError
 from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
 from pydantic import BaseModel
 
 from api.deps import get_current_user, require_user, verify_csrf
+from api.rate_limit import avatar_rate_limiter
 from api.schemas.notes import BookSummaryOut, CategoryOut
 from api.schemas.users import AuthStatus, DeleteAccountIn, UpdateBioIn, UserOut
+from apps.accounts.ascii_avatar import get_github_ascii_avatar
 from apps.accounts.models import User
 from apps.accounts.services import delete_user_account, export_user_notes_zip, update_user_bio
 from apps.moderation.services import invalidate_user_sessions
@@ -48,6 +50,14 @@ class UserProfileOut(BaseModel):
     notes: list[ProfileNoteOut] = []
     topics: list[ProfileTopicOut] = []
     is_self: bool = False
+
+
+class AsciiAvatarOut(BaseModel):
+    available: bool = False
+    light: str = ""
+    dark: str = ""
+    cols: int = 24
+    rows: int = 12
 
 
 @router.get("/auth/me", response_model=AuthStatus)
@@ -156,3 +166,28 @@ def user_profile(username: str, viewer: User | None = Depends(get_current_user))
             detail={"error": {"code": "not_found", "message": "User not found"}},
         )
     return profile
+
+
+@router.get("/users/{username}/ascii-avatar", response_model=AsciiAvatarOut)
+def user_ascii_avatar(username: str, request: Request, response: Response):
+    """Return a cached, live GitHub-synced Unicode Braille avatar (zero DB storage)."""
+    client_ip = request.client.host if request.client else "unknown"
+    avatar_rate_limiter.check(f"avatar:ip:{client_ip}")
+
+    user = (
+        User.objects.filter(username__iexact=username, is_banned=False)
+        .only("id", "github_id")
+        .first()
+    )
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "User not found"}},
+        )
+
+    result = get_github_ascii_avatar(user.github_id)
+    if result.get("available"):
+        response.headers["Cache-Control"] = "public, max-age=3600, stale-while-revalidate=600"
+    else:
+        response.headers["Cache-Control"] = "public, max-age=120"
+    return AsciiAvatarOut(**result)

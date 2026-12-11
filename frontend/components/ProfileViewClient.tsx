@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import * as Avatar from "@radix-ui/react-avatar";
 import {
   ExternalLink,
   Folder,
@@ -13,6 +12,7 @@ import {
   Trash2,
 } from "lucide-react";
 import { motion } from "motion/react";
+import AsciiAvatar from "@/components/AsciiAvatar";
 import BookCard from "@/components/BookCard";
 import CreateBookModal from "@/components/CreateBookModal";
 import { Badge } from "@/components/ui/Badge";
@@ -109,17 +109,13 @@ export default function ProfileViewClient({
       ? books
       : books.filter((b) => b.category.slug === selectedCat);
 
-  const initials = initialProfile.username.slice(0, 2).toUpperCase();
-
   return (
     <div className="mx-auto max-w-6xl space-y-8">
       {/* PROFILE HEADER */}
       <Card variant="ghost" className="p-6">
         <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
           <div className="flex items-start gap-4">
-            <Avatar.Root className="inline-flex h-14 w-14 shrink-0 items-center justify-center overflow-hidden rounded-full bg-accent-light text-lg font-semibold text-accent">
-              <Avatar.Fallback delayMs={0}>{initials}</Avatar.Fallback>
-            </Avatar.Root>
+            <AsciiAvatar username={initialProfile.username} />
             <div>
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl font-semibold tracking-tight text-text-primary">

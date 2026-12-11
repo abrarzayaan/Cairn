@@ -108,6 +108,9 @@ render_rate_limiter = SlidingWindowRateLimiter(
 report_rate_limiter = SlidingWindowRateLimiter(
     max_requests=5, window_seconds=3600, namespace="report"
 )
+avatar_rate_limiter = SlidingWindowRateLimiter(
+    max_requests=60, window_seconds=60, namespace="avatar"
+)
 global_ip_rate_limiter = SlidingWindowRateLimiter(
     max_requests=300, window_seconds=60, namespace="global_ip"
 )

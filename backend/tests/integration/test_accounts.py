@@ -300,3 +300,113 @@ def test_logout_all_devices_revokes_all_sessions(api_client, client):
     assert res.json()["ok"] is True
     assert res.json()["revoked"] >= 2
     assert Session.objects.filter(session_key__in=[s1, s2]).count() == 0
+
+
+def test_image_bytes_to_braille_opaque_and_transparent():
+    """Braille converter outputs exact 24x12 Braille grids for light & dark themes and handles alpha."""
+    import io
+
+    from PIL import Image
+
+    from apps.accounts.ascii_avatar import BRAILLE_COLS, BRAILLE_ROWS, image_bytes_to_braille
+
+    # Create a 64x64 RGBA image: transparent background + dark top-left square + bright bottom-right square
+    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
+    for y in range(8, 32):
+        for x in range(8, 32):
+            img.putpixel((x, y), (20, 20, 20, 255))
+    for y in range(32, 56):
+        for x in range(32, 56):
+            img.putpixel((x, y), (240, 240, 240, 255))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    result = image_bytes_to_braille(buf.getvalue())
+    assert result["available"] is True
+    assert result["cols"] == BRAILLE_COLS
+    assert result["rows"] == BRAILLE_ROWS
+
+    for variant in (result["light"], result["dark"]):
+        lines = variant.split("\n")
+        assert len(lines) == BRAILLE_ROWS
+        assert all(len(line) == BRAILLE_COLS for line in lines)
+        assert all(0x2800 <= ord(ch) <= 0x28FF for line in lines for ch in line)
+
+    assert result["light"] != result["dark"]
+
+    with pytest.raises(ValueError):
+        image_bytes_to_braille(b"")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_api_ascii_avatar_live_cached_and_fallbacks(api_client, monkeypatch):
+    """GET /api/v1/users/{username}/ascii-avatar fetches, caches, and degrades gracefully."""
+    import io
+
+    from django.db import connection
+    from PIL import Image
+
+    from api.rate_limit import avatar_rate_limiter
+    from apps.accounts import ascii_avatar
+
+    ascii_avatar.clear_avatar_cache()
+    avatar_rate_limiter.reset()
+
+    User.objects.create_user(username="gh_dev", github_id=424242)
+    User.objects.create_user(username="cli_admin", github_id=-1)
+    User.objects.create_user(username="banned_avatar", github_id=77777, is_banned=True)
+    User.objects.create_user(username="offline_dev", github_id=987654)
+    connection.close()
+
+    # Build valid tiny PNG bytes
+    img = Image.new("RGB", (64, 64), (245, 245, 245))
+    for y in range(16, 48):
+        for x in range(16, 48):
+            img.putpixel((x, y), (25, 25, 25))
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    png_bytes = buf.getvalue()
+
+    calls: list[int] = []
+
+    def fake_fetch(github_id: int) -> bytes | None:
+        calls.append(github_id)
+        if github_id == 424242:
+            return png_bytes
+        return None
+
+    monkeypatch.setattr(ascii_avatar, "_fetch_github_avatar_bytes", fake_fetch)
+
+    # 1. Valid GitHub user -> 200 with Braille art + Cache-Control
+    res1 = api_client.get("/api/v1/users/gh_dev/ascii-avatar")
+    assert res1.status_code == 200
+    body1 = res1.json()
+    assert body1["available"] is True
+    assert len(body1["light"].split("\n")) == 12
+    assert "max-age=3600" in (res1.headers.get("Cache-Control") or "")
+    assert calls == [424242]
+
+    # 2. Second request uses cache (no extra outbound GitHub fetch)
+    res2 = api_client.get("/api/v1/users/gh_dev/ascii-avatar")
+    assert res2.status_code == 200
+    assert res2.json() == body1
+    assert calls == [424242]
+
+    # 3. Non-GitHub CLI user (github_id <= 0) -> graceful fallback, zero outbound fetch
+    cli_res = api_client.get("/api/v1/users/cli_admin/ascii-avatar")
+    assert cli_res.status_code == 200
+    assert cli_res.json()["available"] is False
+    assert calls == [424242]
+
+    # 4. Banned & unknown users -> 404
+    assert api_client.get("/api/v1/users/banned_avatar/ascii-avatar").status_code == 404
+    assert api_client.get("/api/v1/users/no_such_user/ascii-avatar").status_code == 404
+
+    # 5. GitHub fetch failure -> graceful fallback (available=False) + negative cache
+    off_res = api_client.get("/api/v1/users/offline_dev/ascii-avatar")
+    assert off_res.status_code == 200
+    assert off_res.json()["available"] is False
+    assert calls == [424242, 987654]
+    # Cached failure does not immediately re-hit GitHub
+    api_client.get("/api/v1/users/offline_dev/ascii-avatar")
+    assert calls == [424242, 987654]

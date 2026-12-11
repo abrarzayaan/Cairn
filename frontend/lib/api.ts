@@ -711,3 +711,27 @@ export async function fetchHomeFeed(): Promise<HomeFeed> {
   return await res.json();
 }
 
+export interface AsciiAvatarData {
+  available: boolean;
+  light: string;
+  dark: string;
+  cols: number;
+  rows: number;
+}
+
+export async function fetchAsciiAvatar(
+  username: string
+): Promise<AsciiAvatarData | null> {
+  try {
+    const res = await fetch(
+      `/api/v1/users/${encodeURIComponent(username)}/ascii-avatar`,
+      { credentials: "include" }
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+
