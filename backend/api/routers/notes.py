@@ -12,6 +12,7 @@ from api.schemas.notes import (
     NoteListItem,
     NoteOut,
     NotePreviewOut,
+    NoteReferenceOut,
     NoteRevisionDetail,
     NoteRevisionItem,
     NoteUpdateIn,
@@ -92,6 +93,16 @@ def _serialize_note(
         created_at=note.created_at,
         updated_at=note.updated_at,
         links=links_out,
+        references=[
+            NoteReferenceOut(
+                id=r.id,
+                title=r.title,
+                url=r.url,
+                ref_type=r.ref_type,
+                position=r.position,
+            )
+            for r in note.references.all()
+        ],
         cycle_warnings=cycle_warnings,
     )
 
@@ -143,6 +154,7 @@ def post_note(
             custom_slug=data.slug,
             book_id=data.book_id,
             sequence=data.sequence,
+            references=[r.model_dump() for r in data.references],
         )
     except ValidationError as exc:
         raise HTTPException(
@@ -306,7 +318,7 @@ def get_note_for_edit(note_id: int, user: User = Depends(require_user)):
         note = (
             Note.objects.filter(id=note_id, author=user)
             .select_related("author", "book", "book__category")
-            .prefetch_related("tags")
+            .prefetch_related("tags", "references")
             .get()
         )
     except Note.DoesNotExist:
@@ -338,6 +350,11 @@ def patch_note(
             custom_slug=data.slug,
             book_id=data.book_id if "book_id" in data.model_fields_set else _UNSET,
             sequence=data.sequence,
+            references=(
+                [r.model_dump() for r in data.references]
+                if "references" in data.model_fields_set and data.references is not None
+                else _UNSET
+            ),
         )
     except Note.DoesNotExist:
         raise HTTPException(

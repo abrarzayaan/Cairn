@@ -1,5 +1,6 @@
 import re
 from typing import Any
+from urllib.parse import urlparse
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -8,7 +9,7 @@ from django.utils.text import slugify
 from selectolax.parser import HTMLParser
 
 from apps.notes.markdown import render_markdown
-from apps.notes.models import Book, Note, NoteRevision, NoteTag, SlugHistory, Tag
+from apps.notes.models import Book, Note, NoteReference, NoteRevision, NoteTag, SlugHistory, Tag
 
 _UNSET: Any = object()
 
@@ -22,6 +23,22 @@ def _extract_summary(content_html: str) -> str:
     return collapsed[:200]
 
 TAG_REGEX = re.compile(r"^[a-z0-9-]+$")
+MAX_NOTE_REFERENCES = 20
+VALID_REFERENCE_TYPES = ("video", "image", "link")
+_VIDEO_HOSTS = {
+    "youtube.com",
+    "www.youtube.com",
+    "m.youtube.com",
+    "youtu.be",
+    "vimeo.com",
+    "player.vimeo.com",
+    "loom.com",
+    "www.loom.com",
+    "twitch.tv",
+    "www.twitch.tv",
+}
+_VIDEO_EXTS = (".mp4", ".webm", ".mov", ".m4v")
+_IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif")
 
 
 def visible_books_q(viewer) -> Q:
@@ -153,6 +170,72 @@ def _sync_tags(note: Note, raw_tags: list[str]) -> None:
         NoteTag.objects.create(note=note, tag=tag, position=idx)
 
 
+def _infer_reference_type(url: str) -> str:
+    """Infer reference type ('video', 'image', or 'link') from URL host or extension."""
+    parsed = urlparse(url)
+    host = (parsed.hostname or "").lower()
+    path = (parsed.path or "").lower()
+    if host in _VIDEO_HOSTS or path.endswith(_VIDEO_EXTS):
+        return "video"
+    if path.endswith(_IMAGE_EXTS):
+        return "image"
+    return "link"
+
+
+def _normalize_reference(raw: dict[str, Any]) -> dict[str, str]:
+    """Validate and normalize a reference entry; only http/https URLs are allowed."""
+    url = str(raw.get("url") or "").strip()
+    if not url or len(url) > 500:
+        raise ValidationError("Reference URL is required and must be 500 characters or fewer.")
+
+    parsed = urlparse(url)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        raise ValidationError("Reference URL must start with http:// or https://.")
+
+    title = str(raw.get("title") or "").strip()
+    if len(title) > 120:
+        raise ValidationError("Reference title must be 120 characters or fewer.")
+
+    raw_type = str(raw.get("ref_type") or "").strip().lower()
+    if raw_type:
+        if raw_type not in VALID_REFERENCE_TYPES:
+            raise ValidationError("Reference type must be 'video', 'image', or 'link'.")
+        ref_type = raw_type
+    else:
+        ref_type = _infer_reference_type(url)
+
+    return {"title": title, "url": url, "ref_type": ref_type}
+
+
+def _sync_references(note: Note, raw_references: list[dict[str, Any]]) -> None:
+    """Validate up to 20 references, deduplicate by URL, and replace note references."""
+    if len(raw_references) > MAX_NOTE_REFERENCES:
+        raise ValidationError(f"A note can have at most {MAX_NOTE_REFERENCES} references.")
+
+    seen_urls: set[str] = set()
+    cleaned: list[dict[str, str]] = []
+    for raw in raw_references:
+        item = _normalize_reference(raw)
+        if item["url"] not in seen_urls:
+            seen_urls.add(item["url"])
+            cleaned.append(item)
+
+    NoteReference.objects.filter(note=note).delete()
+    if cleaned:
+        NoteReference.objects.bulk_create(
+            [
+                NoteReference(
+                    note=note,
+                    title=item["title"],
+                    url=item["url"],
+                    ref_type=item["ref_type"],
+                    position=idx,
+                )
+                for idx, item in enumerate(cleaned)
+            ]
+        )
+
+
 def create_note(
     author,
     title: str,
@@ -163,6 +246,7 @@ def create_note(
     custom_slug: str | None = None,
     book_id: int | None = None,
     sequence: int | None = None,
+    references: list[dict[str, Any]] | None = None,
 ) -> Note:
     """Create a new note with slug, optional book/sequence, publish state, and initial revision."""
     title_clean = title.strip()
@@ -223,6 +307,9 @@ def create_note(
         if tags:
             _sync_tags(note, tags)
 
+        if references:
+            _sync_references(note, references)
+
         if content_md:
             NoteRevision.objects.create(
                 note=note,
@@ -247,6 +334,7 @@ def update_note(
     custom_slug: str | None = None,
     book_id: Any = _UNSET,
     sequence: int | None = None,
+    references: Any = _UNSET,
 ) -> Note:
     """Update note fields, slug history if slug changes, publish state, and revision if content changes."""
     note = (
@@ -354,6 +442,9 @@ def update_note(
         if tags is not None:
             _sync_tags(note, tags)
 
+        if references is not _UNSET:
+            _sync_references(note, references or [])
+
     return note
 
 
@@ -375,7 +466,7 @@ def get_visible_note(viewer, username: str, slug: str) -> tuple[Note | None, boo
         Note.objects.filter(visible_notes_q(viewer))
         .filter(author__username__iexact=username, slug=slug)
         .select_related("author", "book", "book__category")
-        .prefetch_related("tags")
+        .prefetch_related("tags", "references")
         .first()
     )
     if note:

@@ -167,6 +167,22 @@ export interface RenderLink {
   status: "resolved" | "missing" | "private" | string;
 }
 
+export type ReferenceType = "video" | "image" | "link";
+
+export interface NoteReferenceInput {
+  title: string;
+  url: string;
+  ref_type?: ReferenceType;
+}
+
+export interface NoteReference {
+  id: number;
+  title: string;
+  url: string;
+  ref_type: ReferenceType;
+  position: number;
+}
+
 export interface NoteOut {
   id: number;
   title: string;
@@ -184,6 +200,7 @@ export interface NoteOut {
   created_at: string;
   updated_at: string;
   links: RenderLink[];
+  references: NoteReference[];
   cycle_warnings: string[];
 }
 
@@ -439,6 +456,7 @@ export async function createNote(payload: {
   slug?: string;
   book_id?: number | null;
   sequence?: number | null;
+  references?: NoteReferenceInput[];
 }): Promise<NoteOut> {
   const csrf = await ensureCsrfToken();
   const res = await fetch("/api/v1/notes", {
@@ -467,6 +485,7 @@ export async function updateNote(
     slug?: string;
     book_id?: number | null;
     sequence?: number;
+    references?: NoteReferenceInput[];
   }
 ): Promise<NoteOut> {
   const csrf = await ensureCsrfToken();

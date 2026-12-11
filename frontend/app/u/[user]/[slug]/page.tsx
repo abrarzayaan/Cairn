@@ -10,6 +10,7 @@ import NoteOwnerActions from "@/components/NoteOwnerActions";
 import NoteReaderRightRail, {
   BacklinkItem,
 } from "@/components/NoteReaderRightRail";
+import NoteReferencesSection from "@/components/NoteReferencesSection";
 import ReadingProgressBar from "@/components/ReadingProgressBar";
 import ReportButton from "@/components/ReportButton";
 import { Badge } from "@/components/ui/Badge";
@@ -354,6 +355,8 @@ export default async function NotePage({ params }: PageProps) {
           )}
 
           <NoteContent html={note.content_html} backlinks={[]} />
+
+          <NoteReferencesSection references={note.references || []} />
 
           {/* PREV / NEXT CHAPTER NAVIGATION */}
           {note.book && (prevChapter || nextChapter) && (

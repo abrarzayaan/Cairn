@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   Code2,
   Columns2,
+  ExternalLink,
   Eye,
   FolderPlus,
   GitBranch,
@@ -16,10 +17,12 @@ import {
   Link2,
   PanelRight,
   PenLine,
+  Plus,
   Save,
   Settings2,
   Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { AnimatePresence, motion } from "motion/react";
 import CreateBookModal from "@/components/CreateBookModal";
@@ -27,6 +30,12 @@ import MarkdownEditor, {
   MarkdownEditorHandle,
 } from "@/components/MarkdownEditor";
 import NoteContent from "@/components/NoteContent";
+import {
+  getReferenceDomain,
+  inferReferenceType,
+  isSafeHttpUrl,
+  ReferenceTypeIcon,
+} from "@/components/NoteReferencesSection";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -54,6 +63,8 @@ import {
   fetchNoteRevisions,
   NoteRevisionDetail,
   NoteRevisionItem,
+  NoteReferenceInput,
+  ReferenceType,
   renderMarkdownPreview,
   RenderLink,
   updateNote,
@@ -131,6 +142,11 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const [linksFound, setLinksFound] = useState<RenderLink[]>([]);
+  const [references, setReferences] = useState<NoteReferenceInput[]>([]);
+  const [refUrl, setRefUrl] = useState("");
+  const [refTitle, setRefTitle] = useState("");
+  const [refType, setRefType] = useState<ReferenceType | "auto">("auto");
+  const [refError, setRefError] = useState<string | null>(null);
   const [cycleWarnings, setCycleWarnings] = useState<string[]>([]);
 
   const [revisions, setRevisions] = useState<NoteRevisionItem[]>([]);
@@ -231,6 +247,13 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             }
             setSequence(note.sequence || 1);
             setLinksFound(note.links || []);
+            setReferences(
+              (note.references || []).map((r) => ({
+                title: r.title,
+                url: r.url,
+                ref_type: r.ref_type,
+              })),
+            );
             setCycleWarnings(note.cycle_warnings || []);
             setOwnerUsername(note.author_username);
             setStatusText(`Saved ${formatHHMM(new Date(note.updated_at))}`);
@@ -310,6 +333,49 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
     }
   };
 
+  const handleAddReference = () => {
+    setRefError(null);
+    let urlClean = refUrl.trim();
+    if (!urlClean) {
+      setRefError("Paste a reference link first.");
+      return;
+    }
+    if (!urlClean.includes("://") && !urlClean.includes(":")) {
+      urlClean = `https://${urlClean}`;
+    }
+    if (!isSafeHttpUrl(urlClean)) {
+      setRefError("URL must start with http:// or https://.");
+      return;
+    }
+    if (references.length >= 20) {
+      setRefError("Maximum 20 references per note.");
+      return;
+    }
+    if (references.some((r) => r.url === urlClean)) {
+      setRefError("This link is already added.");
+      return;
+    }
+    const resolvedType =
+      refType === "auto" ? inferReferenceType(urlClean) : refType;
+    setReferences((prev) => [
+      ...prev,
+      {
+        title: refTitle.trim(),
+        url: urlClean,
+        ref_type: resolvedType,
+      },
+    ]);
+    setRefUrl("");
+    setRefTitle("");
+    setRefType("auto");
+    setDirty(true);
+  };
+
+  const handleRemoveReference = (urlToRemove: string) => {
+    setReferences((prev) => prev.filter((r) => r.url !== urlToRemove));
+    setDirty(true);
+  };
+
   const handleSave = useCallback(
     async (andView = false) => {
       if (saving) return;
@@ -337,11 +403,19 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             slug: noteSlug.trim() || undefined,
             book_id: selectedBookId,
             sequence: selectedBookId ? Math.max(1, sequence) : 1,
+            references,
           });
           setNoteId(saved.id);
           setNoteSlug(saved.slug);
           setSequence(saved.sequence || 1);
           setLinksFound(saved.links || []);
+          setReferences(
+            (saved.references || []).map((r) => ({
+              title: r.title,
+              url: r.url,
+              ref_type: r.ref_type,
+            })),
+          );
           setCycleWarnings(saved.cycle_warnings || []);
           setDirty(false);
           setStatusText(`Saved ${formatHHMM(new Date())}`);
@@ -367,10 +441,18 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             slug: noteSlug.trim() || undefined,
             book_id: selectedBookId,
             sequence: selectedBookId ? Math.max(1, sequence) : 1,
+            references,
           });
           setNoteSlug(saved.slug);
           setSequence(saved.sequence || 1);
           setLinksFound(saved.links || []);
+          setReferences(
+            (saved.references || []).map((r) => ({
+              title: r.title,
+              url: r.url,
+              ref_type: r.ref_type,
+            })),
+          );
           setCycleWarnings(saved.cycle_warnings || []);
           setDirty(false);
           setStatusText(`Saved ${formatHHMM(new Date())}`);
@@ -407,6 +489,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
       slug,
       selectedBookId,
       sequence,
+      references,
     ]
   );
 
@@ -711,8 +794,9 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
           showInspector ? "lg:grid-cols-[minmax(0,1fr)_260px]" : ""
         }`}
       >
-        {/* Canvas */}
-        <Card variant="flat" className="min-w-0 overflow-hidden">
+        {/* Canvas + References */}
+        <div className="min-w-0 space-y-4">
+          <Card variant="flat" className="min-w-0 overflow-hidden">
           {/* Clean Borderless Title Input */}
           <div className="border-b border-border-subtle px-5 py-3.5">
             <input
@@ -842,6 +926,122 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             )}
           </div>
         </Card>
+
+          {/* References Panel */}
+          <Card variant="flat" className="p-4">
+            <div className="mb-3 flex items-center justify-between gap-2">
+              <h2 className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                References ({references.length})
+              </h2>
+              <span className="text-[11px] text-text-tertiary">
+                Videos, images, or source links
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_180px_100px_auto]">
+              <input
+                type="url"
+                value={refUrl}
+                onChange={(e) => {
+                  setRefUrl(e.target.value);
+                  if (refError) setRefError(null);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddReference();
+                  }
+                }}
+                placeholder="https://youtube.com/watch?v=... or image URL"
+                aria-label="Reference URL"
+                className="rounded-sm border border-border-default bg-surface-0 px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-disabled focus:border-accent focus:outline-none"
+              />
+              <input
+                type="text"
+                maxLength={120}
+                value={refTitle}
+                onChange={(e) => setRefTitle(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    handleAddReference();
+                  }
+                }}
+                placeholder="Label (optional)"
+                aria-label="Reference label"
+                className="rounded-sm border border-border-default bg-surface-0 px-2.5 py-1.5 text-xs text-text-primary placeholder:text-text-disabled focus:border-accent focus:outline-none"
+              />
+              <select
+                value={refType}
+                onChange={(e) =>
+                  setRefType(e.target.value as ReferenceType | "auto")
+                }
+                aria-label="Reference type"
+                className="rounded-sm border border-border-default bg-surface-0 px-2 py-1.5 text-xs text-text-primary focus:border-accent focus:outline-none"
+              >
+                <option value="auto">Auto</option>
+                <option value="video">Video</option>
+                <option value="image">Image</option>
+                <option value="link">Link</option>
+              </select>
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                onClick={handleAddReference}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </Button>
+            </div>
+
+            {refError && (
+              <p className="mt-2 text-xs text-status-danger">{refError}</p>
+            )}
+
+            {references.length > 0 && (
+              <ul className="mt-3 space-y-1.5">
+                {references.map((ref) => {
+                  const resolvedType = ref.ref_type || inferReferenceType(ref.url);
+                  const domain = getReferenceDomain(ref.url);
+                  return (
+                    <li
+                      key={ref.url}
+                      className="flex items-center justify-between gap-2 rounded-sm border border-border-subtle bg-surface-0 px-3 py-1.5 text-xs"
+                    >
+                      <a
+                        href={ref.url}
+                        target="_blank"
+                        rel="noopener noreferrer nofollow"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-text-primary hover:text-accent hover:no-underline"
+                      >
+                        <ReferenceTypeIcon
+                          type={resolvedType}
+                          className="h-3.5 w-3.5 shrink-0 text-accent"
+                        />
+                        <span className="truncate font-medium">
+                          {ref.title || domain}
+                        </span>
+                        <span className="hidden truncate text-[11px] text-text-tertiary sm:inline">
+                          {ref.url}
+                        </span>
+                        <ExternalLink className="h-3 w-3 shrink-0 text-text-tertiary" />
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveReference(ref.url)}
+                        aria-label={`Remove reference ${ref.title || ref.url}`}
+                        className="rounded-sm p-1 text-text-tertiary transition-colors hover:bg-surface-2 hover:text-status-danger"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </Card>
+        </div>
 
         {/* Optional Collapsible Right Inspector (Links + Revisions) */}
         {showInspector && (

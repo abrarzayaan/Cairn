@@ -247,3 +247,110 @@ def test_api_notes_crud_and_csrf(api_client, client, author, other_user):
     del_res = api_client.delete(f"/api/v1/notes/{created_id}", headers=headers)
     assert del_res.status_code == 200
     assert del_res.json()["ok"] is True
+
+
+@pytest.mark.django_db
+def test_note_references_service_and_validation(author):
+    """Test creating, auto-typing, deduplicating, updating, and validating note references."""
+    note = create_note(
+        author=author,
+        title="Raft Consensus Notes",
+        visibility="public",
+        references=[
+            {"title": "MIT Lecture", "url": "https://www.youtube.com/watch?v=64hc8fP"},
+            {"title": "", "url": "https://example.com/diagram.png"},
+            {"title": "Duplicate", "url": "https://www.youtube.com/watch?v=64hc8fP"},
+            {"title": "Paper", "url": "https://raft.github.io/raft.pdf"},
+        ],
+    )
+    refs = list(note.references.all())
+    assert [(r.title, r.ref_type, r.position) for r in refs] == [
+        ("MIT Lecture", "video", 0),
+        ("", "image", 1),
+        ("Paper", "link", 2),
+    ]
+
+    # Updating title alone preserves references
+    update_note(author=author, note_id=note.id, title="Raft Consensus Updated")
+    assert note.references.count() == 3
+
+    # Replacing references updates them
+    update_note(
+        author=author,
+        note_id=note.id,
+        references=[{"title": "Vimeo Talk", "url": "https://vimeo.com/12345", "ref_type": "video"}],
+    )
+    assert list(note.references.values_list("title", "ref_type")) == [("Vimeo Talk", "video")]
+
+    # Clearing references with empty list
+    update_note(author=author, note_id=note.id, references=[])
+    assert note.references.count() == 0
+
+    # Unsafe scheme rejected
+    with pytest.raises(ValidationError):
+        create_note(
+            author=author,
+            title="Bad Ref",
+            references=[{"title": "XSS", "url": "javascript:alert(1)"}],
+        )
+
+    # Max 20 references enforced
+    with pytest.raises(ValidationError):
+        create_note(
+            author=author,
+            title="Too Many Refs",
+            references=[{"title": f"Ref {i}", "url": f"https://example.com/{i}"} for i in range(21)],
+        )
+
+
+@pytest.mark.django_db(transaction=True)
+def test_api_note_references_crud(api_client, client, author):
+    """Test FastAPI endpoints create, return, and update note references safely."""
+    client.force_login(author)
+    session_cookie = client.cookies["sessionid"].value
+    connection.close()
+
+    api_client.cookies.set("sessionid", session_cookie)
+    cookie_csrf, header_csrf = _get_csrf_tokens()
+    api_client.cookies.set("csrftoken", cookie_csrf)
+    headers = {"X-CSRFToken": header_csrf}
+
+    create_res = api_client.post(
+        "/api/v1/notes",
+        headers=headers,
+        json={
+            "title": "Video Note",
+            "visibility": "public",
+            "references": [
+                {"title": "Tutorial Video", "url": "https://youtu.be/abc123"},
+                {"title": "Diagram", "url": "https://cdn.example.com/flow.webp", "ref_type": "image"},
+            ],
+        },
+    )
+    assert create_res.status_code == 201
+    data = create_res.json()
+    assert len(data["references"]) == 2
+    assert data["references"][0]["ref_type"] == "video"
+    assert data["references"][1]["ref_type"] == "image"
+
+    # Detail endpoint exposes references
+    detail_res = api_client.get(f"/api/v1/notes/by-slug/{author.username}/{data['slug']}")
+    assert detail_res.status_code == 200
+    assert len(detail_res.json()["note"]["references"]) == 2
+
+    # PATCH without references keeps existing references
+    patch_title = api_client.patch(
+        f"/api/v1/notes/{data['id']}",
+        headers=headers,
+        json={"title": "Video Note Renamed"},
+    )
+    assert patch_title.status_code == 200
+    assert len(patch_title.json()["references"]) == 2
+
+    # PATCH with invalid URL returns 400
+    bad_patch = api_client.patch(
+        f"/api/v1/notes/{data['id']}",
+        headers=headers,
+        json={"references": [{"title": "XSS", "url": "javascript:alert(1)"}]},
+    )
+    assert bad_patch.status_code == 400

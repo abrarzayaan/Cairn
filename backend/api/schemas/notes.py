@@ -75,6 +75,20 @@ class BookDetailOut(BaseModel):
     chapters: list[ChapterRefOut] = []
 
 
+class NoteReferenceIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    url: str = Field(..., min_length=1, max_length=500)
+    ref_type: str | None = Field(default=None, pattern="^(video|image|link)$")
+
+
+class NoteReferenceOut(BaseModel):
+    id: int
+    title: str = ""
+    url: str
+    ref_type: str = "link"
+    position: int = 0
+
+
 class NoteCreateIn(BaseModel):
     title: str = Field(..., min_length=1, max_length=120)
     content_md: str = Field(default="", max_length=100000)
@@ -84,6 +98,7 @@ class NoteCreateIn(BaseModel):
     slug: str | None = Field(default=None, max_length=140)
     book_id: int | None = None
     sequence: int | None = Field(default=None, ge=1)
+    references: list[NoteReferenceIn] = Field(default_factory=list, max_length=20)
 
 
 class NoteUpdateIn(BaseModel):
@@ -95,6 +110,7 @@ class NoteUpdateIn(BaseModel):
     slug: str | None = Field(default=None, max_length=140)
     book_id: int | None = None
     sequence: int | None = Field(default=None, ge=1)
+    references: list[NoteReferenceIn] | None = Field(default=None, max_length=20)
 
 
 class RenderLinkOut(BaseModel):
@@ -120,6 +136,7 @@ class NoteOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     links: list[RenderLinkOut] = []
+    references: list[NoteReferenceOut] = []
     cycle_warnings: list[str] = []
 
 

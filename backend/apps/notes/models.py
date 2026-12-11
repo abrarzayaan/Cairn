@@ -346,3 +346,43 @@ class SlugHistory(models.Model):
 
     def __str__(self):
         return f"{self.author.username}/{self.old_slug} -> {self.note.slug}"
+
+
+class NoteReference(models.Model):
+    TYPE_CHOICES = [
+        ("video", "Video"),
+        ("image", "Image"),
+        ("link", "Link"),
+    ]
+
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="references",
+    )
+    title = models.CharField(max_length=120, default="", blank=True)
+    url = models.URLField(max_length=500)
+    ref_type = models.CharField(
+        max_length=10,
+        default="link",
+        choices=TYPE_CHOICES,
+    )
+    position = models.PositiveSmallIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "note_references"
+        ordering = ["position", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(ref_type__in=["video", "image", "link"]),
+                name="note_references_type_check",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["note", "position", "id"], name="note_references_note_idx"),
+        ]
+
+    def __str__(self):
+        label = self.title or self.url
+        return f"{self.note.slug} ref: {label}"
