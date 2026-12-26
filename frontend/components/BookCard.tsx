@@ -1,10 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { BookOpen, FilePlus2, Globe, Lock } from "lucide-react";
+import { FilePlus2, Lock } from "lucide-react";
 import { BookSummary } from "@/lib/api";
 import { Badge } from "@/components/ui/Badge";
-import { Card } from "@/components/ui/Card";
 import { Tooltip } from "@/components/ui/Tooltip";
 
 function formatShortDate(iso: string): string {
@@ -24,82 +23,87 @@ export default function BookCard({
   isOwner?: boolean;
 }) {
   const isPrivate = book.visibility === "private";
+  const spineClass = isPrivate
+    ? "border-l-status-warning"
+    : book.is_published
+    ? "border-l-accent"
+    : "border-l-border-strong";
 
   return (
-    <Card
-      variant="interactive"
-      className="group flex flex-col justify-between p-5"
+    <article
+      className={`group relative flex flex-col justify-between rounded-sm border border-border-default border-l-[3px] bg-surface-0 p-4 transition-colors duration-100 hover:border-border-strong hover:bg-surface-1/50 ${spineClass}`}
     >
       <div>
-        <div className="mb-3 flex items-center justify-between gap-2">
-          <Badge variant="default" size="sm">
+        {/* Catalog Kicker Line */}
+        <div className="mb-2.5 flex items-center justify-between gap-2">
+          <span className="truncate font-mono text-[10.5px] font-medium uppercase tracking-wider text-text-tertiary">
             {book.category.name}
-          </Badge>
+          </span>
 
           {isPrivate ? (
             <Badge variant="warning" size="sm">
-              <Lock className="h-3 w-3" />
-              <span>Private</span>
+              <Lock className="h-2.5 w-2.5" />
+              <span>private</span>
             </Badge>
           ) : book.is_published ? (
-            <Badge variant="success" size="sm">
-              <Globe className="h-3 w-3" />
-              <span>Published</span>
+            <Badge variant="info" size="sm">
+              <span>published</span>
             </Badge>
           ) : (
-            <Badge variant="info" size="sm">
-              <BookOpen className="h-3 w-3" />
-              <span>Desk</span>
+            <Badge variant="outline" size="sm">
+              <span>desk</span>
             </Badge>
           )}
         </div>
 
         <Link
           href={`/u/${book.author_username}/books/${book.slug}`}
-          className="block font-sans text-base font-semibold tracking-tight text-text-primary transition-colors group-hover:text-accent hover:no-underline"
+          className="block font-sans text-[15px] font-semibold leading-snug tracking-tight text-text-primary transition-colors group-hover:text-accent hover:no-underline"
         >
           {book.title}
         </Link>
 
         {book.description && (
-          <p className="mt-1.5 line-clamp-2 text-sm leading-relaxed text-text-secondary">
+          <p className="mt-1.5 line-clamp-2 text-[13px] leading-relaxed text-text-secondary">
             {book.description}
           </p>
         )}
       </div>
 
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-3 text-xs text-text-tertiary">
-        <div className="flex items-center gap-3">
-          <span className="inline-flex items-center gap-1.5 font-medium text-text-secondary">
-            <BookOpen className="h-3.5 w-3.5 text-accent" />
-            {book.chapter_count}{" "}
-            {book.chapter_count === 1 ? "chapter" : "chapters"}
+      <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle pt-2.5 font-mono text-[11px] text-text-tertiary">
+        <div className="flex items-center gap-2">
+          <span className="font-medium text-text-secondary">
+            {String(book.chapter_count).padStart(2, "0")}{" "}
+            {book.chapter_count === 1 ? "ch" : "chs"}
           </span>
           {showAuthor && (
-            <Link
-              href={`/u/${book.author_username}`}
-              className="hover:text-text-primary hover:no-underline"
-            >
-              @{book.author_username}
-            </Link>
+            <>
+              <span className="opacity-40">/</span>
+              <Link
+                href={`/u/${book.author_username}`}
+                className="hover:text-accent hover:no-underline"
+              >
+                @{book.author_username}
+              </Link>
+            </>
           )}
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2">
           <span>{formatShortDate(book.updated_at)}</span>
           {isOwner && (
             <Tooltip content="Add chapter to this book">
               <Link
                 href={`/new?book=${book.id}`}
-                className="inline-flex items-center gap-1 rounded-sm bg-surface-1 px-2 py-0.5 text-xs font-medium text-text-secondary transition-colors hover:bg-surface-2 hover:text-accent hover:no-underline"
+                className="inline-flex items-center gap-1 rounded-[3px] border border-border-default bg-surface-1 px-1.5 py-0.5 text-[10.5px] font-medium text-text-secondary transition-colors hover:border-border-strong hover:text-accent hover:no-underline"
               >
                 <FilePlus2 className="h-3 w-3" />
-                <span>Chapter</span>
+                <span>+ ch</span>
               </Link>
             </Tooltip>
           )}
         </div>
       </div>
-    </Card>
+    </article>
   );
 }

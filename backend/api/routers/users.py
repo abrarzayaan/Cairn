@@ -107,27 +107,41 @@ def get_me(
     )
 
 
-@router.post("/auth/bio", response_model=UserOut, dependencies=[Depends(verify_csrf)])
-def set_bio(data: UpdateBioIn, user: User = Depends(require_user)):
+@router.post("/auth/bio", response_model=UserOut)
+def set_bio(
+    data: UpdateBioIn,
+    request: Request,
+    user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
+):
+    require_session_only(request)
+    write_rate_limiter.check(f"bio:{user.id}")
     updated = update_user_bio(user, data.bio)
     return UserOut(id=updated.id, username=updated.username, bio=updated.bio)
 
 
 @router.post("/auth/logout")
-def logout(response: Response, sessionid: str | None = Cookie(None)):
+def logout(
+    response: Response,
+    _csrf: None = Depends(verify_csrf),
+    sessionid: str | None = Cookie(None),
+):
     if sessionid:
         _get_session_store(sessionid).flush()
     response.delete_cookie("sessionid")
     return {"ok": True}
 
 
-@router.post("/auth/logout-all", dependencies=[Depends(verify_csrf)])
+@router.post("/auth/logout-all")
 def logout_all_devices(
+    request: Request,
     response: Response,
     user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
     sessionid: str | None = Cookie(None),
 ):
     """Revoke every active server-side session belonging to the authenticated user."""
+    require_session_only(request)
     revoked = invalidate_user_sessions(user)
     if sessionid:
         _get_session_store(sessionid).flush()
@@ -136,8 +150,10 @@ def logout_all_devices(
 
 
 @router.get("/auth/export")
-def export_notes(user: User = Depends(require_user)):
+def export_notes(request: Request, user: User = Depends(require_user)):
     """Export all of the authenticated user's notes as a Markdown ZIP archive."""
+    require_session_only(request)
+    write_rate_limiter.check(f"export:{user.id}")
     zip_bytes = export_user_notes_zip(user)
     filename = f"cairn-{user.username}-export.zip"
     return Response(
@@ -152,10 +168,12 @@ def export_notes(user: User = Depends(require_user)):
 
 @router.post("/auth/export/jobs", response_model=ExportJobOut, status_code=status.HTTP_202_ACCEPTED)
 def create_export_job_endpoint(
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Queue an async Markdown ZIP export job (runs inline if ARQ worker is not enabled)."""
+    require_session_only(request)
     write_rate_limiter.check(f"export:{user.id}")
     meta = create_export_job(user.id)
     return ExportJobOut(
@@ -168,8 +186,9 @@ def create_export_job_endpoint(
 
 
 @router.get("/auth/export/jobs/{job_id}", response_model=ExportJobOut)
-def get_export_job_status(job_id: str, user: User = Depends(require_user)):
+def get_export_job_status(job_id: str, request: Request, user: User = Depends(require_user)):
     """Check status of an owned export job. Returns 404 for non-owners or expired jobs."""
+    require_session_only(request)
     meta = get_export_job_meta(user.id, job_id)
     if not meta:
         raise HTTPException(
@@ -186,8 +205,9 @@ def get_export_job_status(job_id: str, user: User = Depends(require_user)):
 
 
 @router.get("/auth/export/jobs/{job_id}/download")
-def download_export_job(job_id: str, user: User = Depends(require_user)):
+def download_export_job(job_id: str, request: Request, user: User = Depends(require_user)):
     """Download a completed export ZIP belonging to the authenticated user."""
+    require_session_only(request)
     meta = get_export_job_meta(user.id, job_id)
     if not meta:
         raise HTTPException(

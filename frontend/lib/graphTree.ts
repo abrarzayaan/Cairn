@@ -43,26 +43,26 @@ export interface DeskTreeHighlight {
 }
 
 const KNOWN_CATEGORY_COLORS: Record<string, string> = {
-  database: "#3b82f6",
-  backend: "#f59e0b",
-  systems: "#10b981",
-  "ai-ml": "#8b5cf6",
-  frontend: "#06b6d4",
-  "cs-fundamentals": "#ec4899",
-  devops: "#f97316",
-  general: "#64748b",
-  __standalone__: "#64748b",
-  __missing__: "#d97706",
+  database: "#2D6A8E",
+  backend: "#B84A27",
+  systems: "#3B7A57",
+  "ai-ml": "#7C5295",
+  frontend: "#2E7D7B",
+  "cs-fundamentals": "#A64B5F",
+  devops: "#B57422",
+  general: "#6F6A61",
+  __standalone__: "#6F6A61",
+  __missing__: "#C27D1A",
 };
 
 const FALLBACK_COLORS = [
-  "#3b82f6",
-  "#10b981",
-  "#f59e0b",
-  "#8b5cf6",
-  "#06b6d4",
-  "#ec4899",
-  "#f97316",
+  "#B84A27",
+  "#2D6A8E",
+  "#3B7A57",
+  "#B57422",
+  "#7C5295",
+  "#2E7D7B",
+  "#A64B5F",
 ];
 
 export function getCategoryColor(slug: string): string {
@@ -93,7 +93,7 @@ export function buildDeskHierarchyTree(
     subtitle: "Desk Root",
     parentKey: null,
     childrenKeys: [],
-    color: "#3b82f6",
+    color: "#B84A27",
     count: visibleNodes.filter((n) => n.status === "ok").length,
     authorUsername: username,
   };

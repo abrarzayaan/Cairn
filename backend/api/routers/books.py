@@ -3,6 +3,7 @@ from django.db.models import Count, Q
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from api.deps import check_pat_scope, get_current_user, require_user, verify_csrf
+from api.rate_limit import write_rate_limiter
 from api.schemas.notes import (
     BookCreateIn,
     BookDetailOut,
@@ -113,10 +114,13 @@ def get_suggested_categories():
 @router.post("/categories", response_model=CategoryOut, status_code=status.HTTP_201_CREATED)
 def post_category(
     data: CategoryCreateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Add a canonical category to the user's personal desk."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         cat = create_category(author=user, name=data.name, description=data.description)
     except ValidationError as exc:
@@ -137,10 +141,13 @@ def post_category(
 def patch_category(
     category_id: int,
     data: CategoryUpdateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Update a personal desk category shelf."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         cat = update_category(
             author=user,
@@ -170,10 +177,13 @@ def patch_category(
 @router.delete("/categories/{category_id}")
 def delete_category_endpoint(
     category_id: int,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Delete an empty personal category from the user's desk."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         delete_category(author=user, category_id=category_id)
     except Category.DoesNotExist:
@@ -248,10 +258,13 @@ def list_books(
 @router.post("/books", response_model=BookSummaryOut, status_code=status.HTTP_201_CREATED)
 def post_book(
     data: BookCreateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Create a new documentation book."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         book = create_book(
             author=user,
@@ -317,10 +330,13 @@ def get_book_for_edit(book_id: int, user: User = Depends(require_user)):
 def patch_book(
     book_id: int,
     data: BookUpdateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Update an owned book."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         book = update_book(
             author=user,
@@ -348,10 +364,13 @@ def patch_book(
 @router.delete("/books/{book_id}")
 def remove_book(
     book_id: int,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Delete an owned book (notes are detached, not deleted)."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         delete_book(author=user, book_id=book_id)
     except Book.DoesNotExist:
@@ -366,10 +385,13 @@ def remove_book(
 def reorder_chapters(
     book_id: int,
     data: BookReorderIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Reorder sequential chapter numbers for an owned book."""
+    check_pat_scope(request, "write:notes")
+    write_rate_limiter.check(f"write:{user.id}")
     try:
         chapters = reorder_book_chapters(
             author=user,

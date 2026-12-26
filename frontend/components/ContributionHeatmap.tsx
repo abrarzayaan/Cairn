@@ -52,7 +52,7 @@ function KindIcon({ kind }: { kind: string }) {
     return <BookOpen className="h-3 w-3 shrink-0 text-accent" />;
   }
   if (kind === "review") {
-    return <Brain className="h-3 w-3 shrink-0 text-status-success" />;
+    return <Brain className="h-3 w-3 shrink-0 text-accent" />;
   }
   if (kind === "note_updated") {
     return <PenLine className="h-3 w-3 shrink-0 text-text-tertiary" />;
@@ -185,20 +185,20 @@ export default function ContributionHeatmap({
   return (
     <Card variant="flat" className="p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-text-tertiary">
-          <CalendarDays className="h-3.5 w-3.5 text-status-success" />
-          Contribution History
+        <h2 className="flex items-center gap-1.5 font-mono text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+          <CalendarDays className="h-3.5 w-3.5 text-accent" />
+          Writing Log
         </h2>
 
-        {/* Minimal binary legend (no count scale) */}
-        <div className="flex items-center gap-3 text-[11px] text-text-tertiary">
+        {/* Minimal Cairn copper binary legend (distinct from GitHub green) */}
+        <div className="flex items-center gap-3 font-mono text-[10.5px] text-text-tertiary">
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-border-subtle bg-surface-2" />
-            <span>No activity</span>
+            <span className="inline-block h-2.5 w-2.5 rounded-[2px] border border-border-default bg-surface-1" />
+            <span>Quiet</span>
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-status-success" />
-            <span>Contributed</span>
+            <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-accent" />
+            <span>Active</span>
           </span>
         </div>
       </div>
@@ -279,8 +279,8 @@ export default function ContributionHeatmap({
                           }
                           className={`h-[11px] w-[11px] rounded-[2px] transition-transform duration-75 hover:scale-125 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-accent ${
                             cell.active
-                              ? "bg-status-success"
-                              : "border border-border-subtle bg-surface-2/80"
+                              ? "bg-accent"
+                              : "border border-border-subtle bg-surface-1"
                           } ${isPinned ? "ring-2 ring-text-primary ring-offset-1 ring-offset-surface-0" : ""}`}
                         />
                       );

@@ -61,7 +61,7 @@ def test_api_token_crud_hashing_and_session_only(api_client, client):
     assert "token" not in list_res.json()[0]
     assert "token_hash" not in list_res.json()[0]
 
-    # Clear cookies; PAT cannot manage tokens (session_required 403)
+    # Clear cookies; PAT cannot manage tokens or sensitive account endpoints (session_required 403)
     api_client.cookies.clear()
     pat_headers = {"Authorization": f"Bearer {raw_token}"}
     assert api_client.get("/api/v1/auth/tokens", headers=pat_headers).status_code == 403
@@ -73,6 +73,15 @@ def test_api_token_crud_hashing_and_session_only(api_client, client):
         ).status_code
         == 403
     )
+    assert (
+        api_client.post(
+            "/api/v1/auth/bio", headers=pat_headers, json={"bio": "PAT bio"}
+        ).status_code
+        == 403
+    )
+    assert api_client.post("/api/v1/auth/logout-all", headers=pat_headers).status_code == 403
+    assert api_client.get("/api/v1/auth/export", headers=pat_headers).status_code == 403
+    assert api_client.post("/api/v1/auth/export/jobs", headers=pat_headers).status_code == 403
 
     # Browser session revokes token -> immediate 401
     csrf = _login(api_client, client, alice)

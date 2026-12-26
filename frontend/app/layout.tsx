@@ -1,31 +1,31 @@
 import type { Metadata } from "next";
 import {
-  Inter,
-  JetBrains_Mono,
-  Lora,
+  IBM_Plex_Mono,
+  IBM_Plex_Sans,
   Noto_Sans_Bengali,
+  Source_Serif_4,
 } from "next/font/google";
 import AppShell from "@/components/AppShell";
 import "./globals.css";
 
-const inter = Inter({
+const plexSans = IBM_Plex_Sans({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-inter",
+  variable: "--font-plex-sans",
   display: "swap",
 });
 
-const lora = Lora({
+const sourceSerif = Source_Serif_4({
   subsets: ["latin"],
   weight: ["400", "500", "600", "700"],
-  variable: "--font-lora",
+  variable: "--font-source-serif",
   display: "swap",
 });
 
-const jetbrainsMono = JetBrains_Mono({
+const plexMono = IBM_Plex_Mono({
   subsets: ["latin"],
   weight: ["400", "500", "600"],
-  variable: "--font-jetbrains-mono",
+  variable: "--font-plex-mono",
   display: "swap",
 });
 
@@ -67,9 +67,9 @@ export default function RootLayout({
     <html
       lang="en"
       suppressHydrationWarning
-      className={`${inter.variable} ${lora.variable} ${jetbrainsMono.variable} ${notoBengali.variable}`}
+      className={`${plexSans.variable} ${sourceSerif.variable} ${plexMono.variable} ${notoBengali.variable}`}
     >
-      <body className="min-h-screen bg-surface-0 font-sans text-text-primary antialiased">
+      <body className="min-h-screen bg-surface-0 font-sans text-text-primary antialiased selection:bg-accent-light selection:text-accent">
         <a
           href="#main-content"
           className="sr-only focus:not-sr-only focus:absolute focus:left-2 focus:top-2 focus:z-50 focus:rounded-sm focus:bg-text-primary focus:px-3 focus:py-2 focus:text-xs focus:text-surface-0"

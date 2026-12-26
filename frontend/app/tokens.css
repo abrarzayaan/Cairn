@@ -1,100 +1,104 @@
 :root {
-  /* Surface Layers (3 levels) */
-  --surface-0: #FFFFFF;        /* Canvas — note content area */
-  --surface-1: #F7F7F8;        /* App shell, sidebar */
-  --surface-2: #EFEFEF;        /* Hover states, subtle inset */
+  /* Cairn Editorial Paper & Ink — Warm Archival Light Mode */
+  --surface-0: #FAF8F4;        /* Warm paper canvas */
+  --surface-1: #F2EFE9;        /* Linen workbench shell & sidebar */
+  --surface-2: #E8E4DB;        /* Tactile inset / active / hover */
 
-  /* Text (4 levels) */
-  --text-primary:   #0D0D0D;   /* Headings, titles */
-  --text-secondary: #3D3D3D;   /* Body content */
-  --text-tertiary:  #6B6B6B;   /* Metadata, timestamps */
-  --text-disabled:  #A8A8A8;   /* Placeholder, inactive */
+  /* Ink Hierarchy */
+  --text-primary:   #191816;   /* Deep charcoal ink */
+  --text-secondary: #46433D;   /* Editorial reading ink */
+  --text-tertiary:  #787368;   /* Calm metadata ink */
+  --text-disabled:  #ABA599;   /* Muted placeholder */
 
-  /* Border (3 levels) */
-  --border-subtle:  rgba(0, 0, 0, 0.06);   /* Layout separation */
-  --border-default: rgba(0, 0, 0, 0.12);   /* Cards, inputs */
-  --border-strong:  rgba(0, 0, 0, 0.24);   /* Focus, active */
+  /* Hairline Borders */
+  --border-subtle:  rgba(25, 24, 22, 0.07);
+  --border-default: rgba(25, 24, 22, 0.13);
+  --border-strong:  rgba(25, 24, 22, 0.25);
 
-  /* Accent — Indigo */
-  --accent:         #4F46E5;   /* Indigo 600 */
-  --accent-light:   #EEF2FF;   /* Indigo 50 */
-  --accent-hover:   #4338CA;   /* Indigo 700 */
+  /* Signature Cairn Accent — Burnt Copper / Terracotta (zero GitHub/SaaS indigo) */
+  --accent:         #B84A27;
+  --accent-light:   #F6E8E0;
+  --accent-hover:   #9B3C1E;
 
-  /* Semantic Status */
-  --status-success: #16A34A;   /* Green 600 */
-  --status-warning: #D97706;   /* Amber 600 */
-  --status-danger:  #DC2626;   /* Red 600 */
+  /* Muted Editorial Semantic Status */
+  --status-success: #2F6F44;
+  --status-warning: #9A6400;
+  --status-danger:  #B02E26;
 
-  /* Radius */
-  --radius-sm: 6px;
-  --radius-md: 8px;
-  --radius-lg: 12px;
+  /* Crisp Architectural Radii */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 8px;
 
   /* Typography Scale */
-  --text-xs:   0.75rem;    /* 12px — badges, metadata */
-  --text-sm:   0.875rem;   /* 14px — UI labels, secondary */
-  --text-base: 1rem;       /* 16px — body, card titles */
-  --text-lg:   1.125rem;   /* 18px — section headings */
-  --text-xl:   1.25rem;    /* 20px — page titles */
-  --text-2xl:  1.5rem;     /* 24px — hero, h1 */
+  --text-xs:   0.75rem;
+  --text-sm:   0.875rem;
+  --text-base: 1rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.25rem;
+  --text-2xl:  1.5rem;
 
-  /* Font Stacks (loaded via next/font in layout.tsx) */
-  --font-sans: var(--font-inter), var(--font-bengali), -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: var(--font-jetbrains-mono), var(--font-bengali), ui-monospace, monospace;
-  --font-serif: var(--font-lora), var(--font-bengali), Georgia, serif;
+  /* Distinctive Developer Typography (IBM Plex Sans / Mono + Source Serif 4) */
+  --font-sans: var(--font-plex-sans), var(--font-bengali), -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: var(--font-plex-mono), var(--font-bengali), ui-monospace, Menlo, Consolas, monospace;
+  --font-serif: var(--font-source-serif), var(--font-bengali), Georgia, serif;
 
-  /* Legacy aliases for incremental migration */
+  /* Legacy aliases */
   --bg: var(--surface-0);
   --bg-subtle: var(--surface-1);
   --border: var(--border-default);
   --text: var(--text-primary);
   --text-muted: var(--text-tertiary);
+  --ok: var(--status-success);
+  --warn: var(--status-warning);
+  --danger: var(--status-danger);
 }
 
 [data-theme="dark"] {
-  --surface-0: #111111;        /* Canvas */
-  --surface-1: #1A1A1A;        /* App shell */
-  --surface-2: #242424;        /* Cards, hover */
+  /* Warm Matte Obsidian & Copper — Easy on eyes for long coding sessions */
+  --surface-0: #131210;
+  --surface-1: #1B1916;
+  --surface-2: #25221E;
 
-  --text-primary:   #FAFAFA;
-  --text-secondary: #D4D4D4;
-  --text-tertiary:  #737373;
-  --text-disabled:  #404040;
+  --text-primary:   #EDE9E0;
+  --text-secondary: #BCB6AA;
+  --text-tertiary:  #868074;
+  --text-disabled:  #524E46;
 
-  --border-subtle:  rgba(255, 255, 255, 0.05);
-  --border-default: rgba(255, 255, 255, 0.10);
-  --border-strong:  rgba(255, 255, 255, 0.20);
+  --border-subtle:  rgba(237, 233, 224, 0.06);
+  --border-default: rgba(237, 233, 224, 0.12);
+  --border-strong:  rgba(237, 233, 224, 0.24);
 
-  --accent:         #818CF8;   /* Indigo 400 — softer on dark */
-  --accent-light:   #1E1B4B;   /* Indigo 950 */
-  --accent-hover:   #6366F1;   /* Indigo 500 */
+  --accent:         #E07A52;
+  --accent-light:   #312119;
+  --accent-hover:   #EC8E69;
 
-  --status-success: #22C55E;
-  --status-warning: #F59E0B;
-  --status-danger:  #EF4444;
+  --status-success: #62AD77;
+  --status-warning: #DDA344;
+  --status-danger:  #E0685E;
 }
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --surface-0: #111111;
-    --surface-1: #1A1A1A;
-    --surface-2: #242424;
+    --surface-0: #131210;
+    --surface-1: #1B1916;
+    --surface-2: #25221E;
 
-    --text-primary:   #FAFAFA;
-    --text-secondary: #D4D4D4;
-    --text-tertiary:  #737373;
-    --text-disabled:  #404040;
+    --text-primary:   #EDE9E0;
+    --text-secondary: #BCB6AA;
+    --text-tertiary:  #868074;
+    --text-disabled:  #524E46;
 
-    --border-subtle:  rgba(255, 255, 255, 0.05);
-    --border-default: rgba(255, 255, 255, 0.10);
-    --border-strong:  rgba(255, 255, 255, 0.20);
+    --border-subtle:  rgba(237, 233, 224, 0.06);
+    --border-default: rgba(237, 233, 224, 0.12);
+    --border-strong:  rgba(237, 233, 224, 0.24);
 
-    --accent:         #818CF8;
-    --accent-light:   #1E1B4B;
-    --accent-hover:   #6366F1;
+    --accent:         #E07A52;
+    --accent-light:   #312119;
+    --accent-hover:   #EC8E69;
 
-    --status-success: #22C55E;
-    --status-warning: #F59E0B;
-    --status-danger:  #EF4444;
+    --status-success: #62AD77;
+    --status-warning: #DDA344;
+    --status-danger:  #E0685E;
   }
 }

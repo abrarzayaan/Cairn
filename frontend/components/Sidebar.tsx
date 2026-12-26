@@ -66,22 +66,28 @@ function NavItem({
       href={href}
       onClick={onClick}
       className={cn(
-        "flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-sm font-medium transition-colors duration-150 hover:no-underline",
+        "relative flex items-center gap-2.5 rounded-sm px-2.5 py-1.5 text-[13px] font-medium transition-colors duration-100 hover:no-underline",
         active
-          ? "bg-surface-2 text-text-primary"
-          : "text-text-secondary hover:bg-surface-2/70 hover:text-text-primary",
+          ? "bg-surface-0 text-text-primary ring-1 ring-border-default"
+          : "text-text-secondary hover:bg-surface-2/60 hover:text-text-primary",
         collapsed && "justify-center px-0",
       )}
     >
+      {active && !collapsed && (
+        <span
+          aria-hidden="true"
+          className="absolute bottom-1.5 left-0 top-1.5 w-[2px] rounded-r-sm bg-accent"
+        />
+      )}
       <Icon
         className={cn(
-          "h-4 w-4 shrink-0",
+          "h-3.5 w-3.5 shrink-0",
           active ? "text-accent" : "text-text-tertiary",
         )}
       />
       {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
       {!collapsed && badgeCount !== undefined && badgeCount > 0 && (
-        <span className="rounded-sm bg-accent-light px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+        <span className="rounded-[3px] border border-accent/25 bg-accent-light px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
           {badgeCount}
         </span>
       )}
@@ -206,8 +212,8 @@ export default function Sidebar({
               <div className="space-y-1">
                 {!isCollapsed && (
                   <div className="flex items-center justify-between px-2.5 pb-1">
-                    <span className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
-                      Desk
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-widest text-text-tertiary">
+                      Shelves
                     </span>
                     <Tooltip content="New category" side="right">
                       <button
@@ -319,7 +325,7 @@ export default function Sidebar({
       {/* Desktop Sticky Collapsible Rail */}
       <aside
         style={{ width: collapsed ? 56 : 220 }}
-        className="sticky top-12 hidden h-[calc(100vh-3rem)] shrink-0 overflow-hidden border-r border-border-subtle bg-surface-1 transition-[width] duration-150 ease-out md:block"
+        className="sticky top-12 hidden h-[calc(100vh-3rem)] shrink-0 overflow-hidden border-r border-border-default bg-surface-1 transition-[width] duration-150 ease-out md:block"
       >
         {renderContent(false)}
       </aside>

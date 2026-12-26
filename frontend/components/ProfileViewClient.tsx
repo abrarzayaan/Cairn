@@ -119,10 +119,10 @@ export default function ProfileViewClient({
 
   return (
     <div className="mx-auto max-w-6xl space-y-8">
-      {/* PROFILE HEADER */}
-      <Card variant="ghost" className="p-4 sm:p-6">
+      {/* DEVELOPER DOSSIER HEADER */}
+      <Card variant="flat" className="bg-surface-1/50 p-4 sm:p-6">
         <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start sm:gap-5">
-          <div className="flex items-start gap-3.5 sm:gap-4">
+          <div className="flex items-start gap-3.5 sm:gap-5">
             <div className="sm:hidden">
               <AsciiAvatar username={initialProfile.username} size="md" />
             </div>
@@ -131,17 +131,17 @@ export default function ProfileViewClient({
             </div>
             <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-xl font-semibold tracking-tight text-text-primary">
+                <h1 className="font-mono text-lg font-semibold tracking-tight text-text-primary sm:text-xl">
                   @{initialProfile.username}
                 </h1>
                 <a
                   href={`https://github.com/${encodeURIComponent(initialProfile.username)}`}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-sm border border-border-default bg-surface-0 px-2 py-0.5 text-xs text-text-secondary transition-colors hover:border-border-strong hover:text-accent hover:no-underline"
+                  className="inline-flex items-center gap-1 rounded-[3px] border border-border-default bg-surface-0 px-2 py-0.5 font-mono text-[11px] text-text-tertiary transition-colors hover:border-border-strong hover:text-accent hover:no-underline"
                 >
-                  github.com/{initialProfile.username}
-                  <ExternalLink className="h-3 w-3" />
+                  github/{initialProfile.username}
+                  <ExternalLink className="h-2.5 w-2.5" />
                 </a>
               </div>
 
@@ -150,26 +150,28 @@ export default function ProfileViewClient({
                   {initialProfile.bio}
                 </p>
               ) : (
-                <p className="mt-1.5 text-xs text-text-tertiary">No bio yet.</p>
+                <p className="mt-1.5 font-mono text-xs text-text-tertiary">
+                  No bio yet.
+                </p>
               )}
 
-              <div className="mt-3 flex flex-wrap items-center gap-3 text-xs text-text-tertiary">
+              <div className="mt-3 flex flex-wrap items-center gap-3 font-mono text-[11px] text-text-tertiary">
                 <span>
-                  <strong className="font-medium text-text-primary">
+                  <strong className="font-semibold text-text-primary">
                     {books.length}
                   </strong>{" "}
                   {books.length === 1 ? "book" : "books"}
                 </span>
-                <span>&middot;</span>
+                <span className="opacity-40">/</span>
                 <span>
-                  <strong className="font-medium text-text-primary">
+                  <strong className="font-semibold text-text-primary">
                     {initialProfile.notes.length}
                   </strong>{" "}
                   {initialProfile.notes.length === 1 ? "note" : "notes"}
                 </span>
-                <span>&middot;</span>
+                <span className="opacity-40">/</span>
                 <span>
-                  Joined{" "}
+                  since{" "}
                   {new Date(initialProfile.created_at).toLocaleDateString(
                     undefined,
                     { year: "numeric", month: "short" },
@@ -370,12 +372,9 @@ export default function ProfileViewClient({
         {/* RIGHT MAIN: BOOKS GRID & NOTES */}
         <div className="min-w-0 space-y-10">
           <section className="space-y-4">
-            <div className="flex items-center justify-between">
-              <h2 className="text-base font-semibold text-text-primary">
-                Documentation Books{" "}
-                <span className="text-sm font-normal text-text-tertiary">
-                  ({filteredBooks.length})
-                </span>
+            <div className="flex items-baseline justify-between border-b border-border-subtle pb-1.5">
+              <h2 className="font-mono text-[11px] font-semibold uppercase tracking-widest text-text-tertiary">
+                Handbooks ({filteredBooks.length})
               </h2>
             </div>
 
@@ -399,13 +398,12 @@ export default function ProfileViewClient({
             )}
           </section>
 
-          <section className="space-y-4">
-            <h2 className="text-base font-semibold text-text-primary">
-              Chapters &amp; Standalone Notes{" "}
-              <span className="text-sm font-normal text-text-tertiary">
-                ({initialProfile.notes.length})
-              </span>
-            </h2>
+          <section className="space-y-3">
+            <div className="border-b border-border-subtle pb-1.5">
+              <h2 className="font-mono text-[11px] font-semibold uppercase tracking-widest text-text-tertiary">
+                Chapters &amp; Notes ({initialProfile.notes.length})
+              </h2>
+            </div>
 
             {initialProfile.notes.length === 0 ? (
               <Card variant="ghost" className="p-8 text-center">

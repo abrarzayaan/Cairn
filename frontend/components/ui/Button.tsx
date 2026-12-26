@@ -7,23 +7,24 @@ import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap font-sans font-medium transition-[background-color,border-color,color,transform,opacity] duration-100 ease-out active:scale-[0.98] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-surface-0 disabled:pointer-events-none disabled:opacity-50",
+  "inline-flex items-center justify-center gap-1.5 whitespace-nowrap font-sans font-medium transition-[background-color,border-color,color,opacity] duration-100 ease-out focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-1 focus-visible:ring-offset-surface-0 disabled:pointer-events-none disabled:opacity-50",
   {
     variants: {
       variant: {
+        /* Signature Ink-Primary button (tactile handbook style, not loud SaaS blue) */
         primary:
-          "bg-accent text-white hover:bg-accent-hover rounded-sm",
+          "rounded-sm border border-text-primary bg-text-primary text-surface-0 hover:bg-text-secondary hover:border-text-secondary",
         secondary:
-          "border border-border-default bg-surface-0 text-text-primary hover:bg-surface-2 hover:border-border-strong rounded-sm",
+          "rounded-sm border border-border-default bg-surface-0 text-text-primary hover:border-border-strong hover:bg-surface-1",
         ghost:
-          "bg-transparent text-text-secondary hover:bg-surface-2 hover:text-text-primary rounded-sm",
+          "rounded-sm bg-transparent text-text-secondary hover:bg-surface-2/80 hover:text-text-primary",
         danger:
-          "bg-status-danger text-white hover:opacity-90 rounded-sm",
+          "rounded-sm border border-status-danger/50 bg-transparent text-status-danger hover:bg-status-danger hover:text-white",
         link: "bg-transparent text-accent underline-offset-4 hover:underline p-0 h-auto",
       },
       size: {
         sm: "h-7 px-2.5 text-xs",
-        md: "h-8 px-3 text-sm",
+        md: "h-8 px-3 text-xs sm:text-sm",
         lg: "h-10 px-4 text-sm",
         icon: "h-8 w-8 p-0",
       },
@@ -42,9 +43,6 @@ export interface ButtonProps
   loading?: boolean;
 }
 
-/**
- * Accessible Button primitive built on Radix Slot with loading state support.
- */
 export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
   (
     {

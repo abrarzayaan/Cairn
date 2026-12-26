@@ -261,13 +261,13 @@ body {
   color: var(--text-secondary);
 }
 
-/* Pygments restrained tokens */
+/* Pygments restrained editorial syntax tokens (warm ink & copper) */
 .prose-cairn pre .c,
 .prose-cairn pre .c1,
 .prose-cairn pre .cm,
 .codehilite .c,
 .codehilite .c1,
-.codehilite .cm { color: #6e7387; font-style: italic; }
+.codehilite .cm { color: var(--text-tertiary); font-style: italic; }
 .prose-cairn pre .k,
 .prose-cairn pre .kd,
 .prose-cairn pre .kn,
@@ -287,15 +287,15 @@ body {
 .codehilite .s,
 .codehilite .s1,
 .codehilite .s2,
-.codehilite .sb { color: var(--ok); }
+.codehilite .sb { color: var(--status-success); }
 .prose-cairn pre .nf,
 .prose-cairn pre .nc,
 .codehilite .nf,
-.codehilite .nc { color: #2563eb; font-weight: 500; }
+.codehilite .nc { color: var(--text-primary); font-weight: 600; }
 .prose-cairn pre .mi,
 .prose-cairn pre .mf,
 .prose-cairn pre .mh,
 .codehilite .mi,
 .codehilite .mf,
-.codehilite .mh { color: var(--warn); }
+.codehilite .mh { color: var(--status-warning); }
 

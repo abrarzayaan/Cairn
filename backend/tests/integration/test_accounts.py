@@ -180,8 +180,9 @@ def test_auth_api_flow_authenticated(api_client, client):
     user.refresh_from_db()
     assert user.bio == "Rust and Python enthusiast"
 
-    # POST /api/v1/auth/logout
-    logout_res = api_client.post("/api/v1/auth/logout")
+    # POST /api/v1/auth/logout (requires CSRF to prevent logout-CSRF)
+    assert api_client.post("/api/v1/auth/logout").status_code == 403
+    logout_res = api_client.post("/api/v1/auth/logout", headers={"X-CSRFToken": csrf})
     assert logout_res.status_code == 200
     assert logout_res.json()["ok"] is True
 

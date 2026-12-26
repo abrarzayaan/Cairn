@@ -58,9 +58,9 @@ export default function Navbar({
 
   return (
     <>
-      <header className="sticky top-0 z-40 h-12 border-b border-border-subtle bg-surface-0">
-        <div className="flex h-full items-center justify-between gap-3 px-3 sm:px-5">
-          {/* Left: Mobile drawer trigger + Brand Logo */}
+      <header className="sticky top-0 z-40 h-12 border-b border-border-default bg-surface-0">
+        <div className="flex h-full items-center justify-between gap-2.5 px-3 sm:px-5">
+          {/* Left: Mobile drawer trigger + Cairn Mono Wordmark */}
           <div className="flex items-center gap-2">
             <button
               type="button"
@@ -73,31 +73,39 @@ export default function Navbar({
 
             <Link
               href="/"
-              className="flex items-center gap-2 font-sans text-sm font-semibold tracking-tight text-text-primary hover:no-underline"
+              className="group flex items-center gap-2 font-mono text-sm font-semibold tracking-tight text-text-primary hover:no-underline"
             >
-              <span className="inline-block h-2.5 w-2.5 rounded-[2px] bg-accent" />
+              {/* Minimal stacked-stone cairn emblem */}
+              <span
+                aria-hidden="true"
+                className="flex flex-col items-center gap-[2px]"
+              >
+                <span className="h-[2.5px] w-1.5 rounded-[1px] bg-accent" />
+                <span className="h-[2.5px] w-2.5 rounded-[1px] bg-text-primary transition-colors group-hover:bg-accent" />
+                <span className="h-[2.5px] w-3.5 rounded-[1px] bg-text-tertiary" />
+              </span>
               <span>cairn</span>
             </Link>
           </div>
 
-          {/* Center: Prominent Search Trigger */}
+          {/* Center: Terminal-Inspired Command Trigger */}
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
             aria-label="Search docs, books, and developers"
-            className="flex h-8 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-sm border border-border-default bg-surface-1 px-2.5 sm:px-3 text-xs text-text-tertiary transition-colors hover:border-border-strong hover:text-text-secondary"
+            className="flex h-8 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-sm border border-border-default bg-surface-1/80 px-2.5 font-mono text-xs text-text-tertiary transition-colors hover:border-border-strong hover:bg-surface-1 hover:text-text-secondary sm:px-3"
           >
             <span className="flex min-w-0 items-center gap-2 truncate">
-              <Search className="h-3.5 w-3.5 shrink-0" />
+              <Search className="h-3.5 w-3.5 shrink-0 text-accent/80" />
               <span className="truncate">
-                <span className="sm:hidden">Search...</span>
+                <span className="sm:hidden">search...</span>
                 <span className="hidden sm:inline">
-                  Search docs, books, @devs...
+                  search books, notes, @devs...
                 </span>
               </span>
             </span>
-            <kbd className="hidden rounded-sm border border-border-default bg-surface-0 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary sm:inline">
-              Ctrl+K
+            <kbd className="hidden rounded-[3px] border border-border-default bg-surface-0 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary sm:inline">
+              Ctrl K
             </kbd>
           </button>
 

@@ -96,8 +96,12 @@ export async function updateBio(bio: string): Promise<User> {
 }
 
 export async function logoutUser(): Promise<void> {
+  const csrf = await ensureCsrfToken();
   await fetch("/api/v1/auth/logout", {
     method: "POST",
+    headers: {
+      "X-CSRFToken": csrf,
+    },
     credentials: "include",
   });
   invalidateClientCache();
