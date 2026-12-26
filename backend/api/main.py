@@ -11,12 +11,14 @@ from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from api.rate_limit import get_client_ip, global_ip_rate_limiter
-from api.routers import books, notes, render, reports, search, users
+from api.routers import books, notes, power, render, reports, search, users
 from apps.core.metrics import metrics
 
 logger = logging.getLogger("cairn.api")
 
 MAX_REQUEST_BODY_BYTES = 1 * 1024 * 1024  # 1 MB per SECURITY_CHECK.md section 9
+MAX_IMPORT_BODY_BYTES = 6 * 1024 * 1024  # 6 MB cap solely for base64 ZIP import endpoint
+
 
 def db_connection_lifecycle():
     """Ensure Django closes stale/old DB connections on the exact worker thread handling the request."""
@@ -43,12 +45,22 @@ async def security_and_logging_middleware(request: Request, call_next):
     request_id = request.headers.get("x-request-id") or uuid.uuid4().hex[:16]
     start = time.monotonic()
 
-    # Enforce 1 MB max body size
+    # Enforce 1 MB max body size (6 MB exception strictly for Markdown ZIP import)
+    body_limit = (
+        MAX_IMPORT_BODY_BYTES
+        if request.url.path == "/api/v1/import/markdown"
+        else MAX_REQUEST_BODY_BYTES
+    )
     content_length = request.headers.get("content-length")
-    if content_length and content_length.isdigit() and int(content_length) > MAX_REQUEST_BODY_BYTES:
+    if content_length and content_length.isdigit() and int(content_length) > body_limit:
         return JSONResponse(
             status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-            content={"error": {"code": "payload_too_large", "message": "Request body exceeds 1 MB limit."}},
+            content={
+                "error": {
+                    "code": "payload_too_large",
+                    "message": "Request body exceeds size limit.",
+                }
+            },
         )
 
     # Enforce global per-IP rate limit (300/min) off the event loop
@@ -95,9 +107,10 @@ async def security_and_logging_middleware(request: Request, call_next):
     return response
 
 
-# Include routers
+# Include routers (power before notes so static /notes/* paths match before /notes/{note_id})
 api_app.include_router(users.router, prefix="/api/v1")
 api_app.include_router(books.router, prefix="/api/v1")
+api_app.include_router(power.router, prefix="/api/v1")
 api_app.include_router(notes.router, prefix="/api/v1")
 api_app.include_router(render.router, prefix="/api/v1")
 api_app.include_router(search.router, prefix="/api/v1")

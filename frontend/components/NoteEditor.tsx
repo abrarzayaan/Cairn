@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  Brain,
   Code2,
   Columns2,
   ExternalLink,
@@ -53,17 +54,22 @@ import {
   Category,
   createCategory,
   createNote,
+  createNoteRecallCard,
   deleteNote,
+  DraftRecallCard,
+  draftRecallCards,
   fetchCategories,
   fetchMe,
   fetchMyBooks,
   fetchNoteForEdit,
   fetchNoteIdBySlug,
+  fetchNoteRecallCards,
   fetchNoteRevisionDetail,
   fetchNoteRevisions,
   NoteRevisionDetail,
   NoteRevisionItem,
   NoteReferenceInput,
+  RecallCardItem,
   ReferenceType,
   renderMarkdownPreview,
   RenderLink,
@@ -147,6 +153,10 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
   const [linksFound, setLinksFound] = useState<RenderLink[]>([]);
   const [suggestedLinks, setSuggestedLinks] = useState<SuggestedLink[]>([]);
   const [suggestLoading, setSuggestLoading] = useState(false);
+  const [recallCards, setRecallCards] = useState<RecallCardItem[]>([]);
+  const [draftCards, setDraftCards] = useState<DraftRecallCard[]>([]);
+  const [draftProvider, setDraftProvider] = useState<string>("");
+  const [draftingCards, setDraftingCards] = useState(false);
   const [references, setReferences] = useState<NoteReferenceInput[]>([]);
   const [refUrl, setRefUrl] = useState("");
   const [refTitle, setRefTitle] = useState("");
@@ -265,8 +275,14 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             setStatusText(`Saved ${formatHHMM(new Date(note.updated_at))}`);
             setDirty(false);
 
-            const revs = await fetchNoteRevisions(note.id);
-            if (!cancelled) setRevisions(revs);
+            const [revs, cards] = await Promise.all([
+              fetchNoteRevisions(note.id),
+              fetchNoteRecallCards(note.id),
+            ]);
+            if (!cancelled) {
+              setRevisions(revs);
+              setRecallCards(cards);
+            }
           }
         } catch (err) {
           if (!cancelled) {
@@ -626,6 +642,52 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
     setDirty(true);
   };
 
+  const handleDraftRecallCards = useCallback(async () => {
+    if (draftingCards) return;
+    setDraftingCards(true);
+    setErrorMsg(null);
+    try {
+      const res = await draftRecallCards({
+        title: title.trim(),
+        content_md: contentMd,
+        count: 3,
+      });
+      setDraftProvider(res.provider);
+      setDraftCards(res.cards);
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not draft recall cards.",
+      );
+    } finally {
+      setDraftingCards(false);
+    }
+  }, [draftingCards, title, contentMd]);
+
+  const handleInsertDraftCardBlock = (card: DraftRecallCard, idx: number) => {
+    const block = `\n:::recall\nQ: ${card.prompt}\nA: ${card.answer}\n:::\n`;
+    editorRef.current?.insertSnippet(block, 0);
+    setDraftCards((prev) => prev.filter((_, i) => i !== idx));
+    setDirty(true);
+  };
+
+  const handleSaveDraftCardDirect = async (card: DraftRecallCard, idx: number) => {
+    if (!noteId) return;
+    try {
+      const saved = await createNoteRecallCard(noteId, {
+        prompt: card.prompt,
+        answer: card.answer,
+        origin: "ai",
+      });
+      setRecallCards((prev) => [...prev, saved]);
+      setDraftCards((prev) => prev.filter((_, i) => i !== idx));
+      window.dispatchEvent(new Event("cairn:review-updated"));
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : "Could not save recall card.",
+      );
+    }
+  };
+
   const handleOpenRevision = async (revId: number) => {
     if (!noteId) return;
     try {
@@ -920,6 +982,23 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
                     <Sparkles className="h-3.5 w-3.5" />
                   </Button>
                 </Tooltip>
+                <Tooltip content="Insert :::recall flashcard block">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    className="h-7 w-7"
+                    onClick={() =>
+                      editorRef.current?.insertSnippet(
+                        ":::recall\nQ: \nA: \n:::",
+                        11,
+                      )
+                    }
+                    aria-label="Insert Recall Block"
+                  >
+                    <Brain className="h-3.5 w-3.5" />
+                  </Button>
+                </Tooltip>
               </div>
               <span className="text-xs text-text-tertiary">
                 {wordStats.words} words &middot; {wordStats.lines} lines
@@ -1191,6 +1270,90 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
                     </li>
                   ))}
                 </ul>
+              )}
+            </Card>
+
+            <Card variant="ghost" className="p-4">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                  <Brain className="h-3.5 w-3.5" />
+                  Recall Cards ({recallCards.length})
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleDraftRecallCards}
+                  disabled={draftingCards || !contentMd.trim()}
+                  className="text-[11px] font-medium text-accent hover:underline disabled:opacity-50"
+                >
+                  {draftingCards ? "Drafting..." : "Draft 3 cards"}
+                </button>
+              </div>
+              {draftCards.length === 0 ? (
+                <p className="text-xs text-text-tertiary">
+                  Write <code className="font-mono text-text-primary">:::recall</code>{" "}
+                  blocks or click{" "}
+                  <span className="font-medium text-text-primary">Draft 3 cards</span>{" "}
+                  to generate grounded Q&amp;A cards from this note.
+                </p>
+              ) : (
+                <div className="space-y-2.5">
+                  {draftProvider && (
+                    <div className="text-[10px] font-mono text-text-tertiary">
+                      Source: {draftProvider} (review before adding)
+                    </div>
+                  )}
+                  {draftCards.map((card, idx) => (
+                    <div
+                      key={`${idx}-${card.prompt.slice(0, 16)}`}
+                      className="space-y-1.5 rounded-sm border border-border-subtle bg-surface-0 p-2.5 text-xs"
+                    >
+                      <input
+                        type="text"
+                        value={card.prompt}
+                        onChange={(e) =>
+                          setDraftCards((prev) =>
+                            prev.map((c, i) =>
+                              i === idx ? { ...c, prompt: e.target.value } : c,
+                            ),
+                          )
+                        }
+                        aria-label={`Draft recall question ${idx + 1}`}
+                        className="w-full rounded-sm border border-border-default bg-surface-1 px-2 py-1 text-xs font-medium text-text-primary focus:border-accent focus:outline-none"
+                      />
+                      <textarea
+                        rows={2}
+                        value={card.answer}
+                        onChange={(e) =>
+                          setDraftCards((prev) =>
+                            prev.map((c, i) =>
+                              i === idx ? { ...c, answer: e.target.value } : c,
+                            ),
+                          )
+                        }
+                        aria-label={`Draft recall answer ${idx + 1}`}
+                        className="w-full rounded-sm border border-border-default bg-surface-1 px-2 py-1 text-xs text-text-secondary focus:border-accent focus:outline-none"
+                      />
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handleInsertDraftCardBlock(card, idx)}
+                          className="rounded-sm bg-surface-2 px-2 py-1 text-[11px] font-medium text-text-primary hover:text-accent"
+                        >
+                          Insert block
+                        </button>
+                        {noteId !== null && (
+                          <button
+                            type="button"
+                            onClick={() => handleSaveDraftCardDirect(card, idx)}
+                            className="rounded-sm bg-accent-light px-2 py-1 text-[11px] font-medium text-accent hover:underline"
+                          >
+                            Save to queue
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
               )}
             </Card>
 
@@ -1542,6 +1705,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
               { key: "Ctrl/Cmd + Enter", action: "Save and view" },
               { key: "Ctrl/Cmd + P", action: "Cycle write / split / preview" },
               { key: "Ctrl/Cmd + K", action: "Open global search" },
+              { key: "Ctrl+Shift+N / Alt+N", action: "Open Quick Capture" },
               { key: "[[", action: "Wikilink autocomplete" },
               { key: "?", action: "Toggle this shortcuts overlay" },
             ].map((item) => (

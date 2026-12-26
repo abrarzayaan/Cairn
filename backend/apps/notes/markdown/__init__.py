@@ -1,4 +1,3 @@
-from apps.notes.markdown.renderer import get_pygments_css, render_markdown
+from apps.notes.markdown.renderer import extract_recall_blocks, get_pygments_css, render_markdown
 
-__all__ = ["get_pygments_css", "render_markdown"]
-
+__all__ = ["extract_recall_blocks", "get_pygments_css", "render_markdown"]

@@ -291,11 +291,11 @@ Follows `TASK.md` discipline—each milestone finishes with passing tests and a 
 ---
 
 ### M16. Daily-Use Power Features (Visual Graph, Spaced Repetition & Importer)
-- [ ] T16.1 Interactive Prerequisite Knowledge Graph (`/u/<user>/graph`) with upstream/downstream path highlighting and broken-link filter
-- [ ] T16.2 `RecallCard` model + SM-2/FSRS scheduler + `:::recall` Markdown block parser + `/review` daily revision queue ordered by prerequisites
-- [ ] T16.3 Optional grounded AI flashcard generator ("Draft 3 recall cards from this note")
-- [ ] T16.4 Obsidian / Markdown ZIP Importer (`POST /api/v1/import/markdown`) with wikilink resolution & preview
-- [ ] T16.5 Quick Capture modal (`Ctrl+Shift+N`) for sub-3-second snippet/reference logging
+- [x] T16.1 Interactive Prerequisite Knowledge Graph (`/u/<user>/graph`) with upstream/downstream path highlighting and broken-link filter
+- [x] T16.2 `RecallCard` model + SM-2/FSRS scheduler + `:::recall` Markdown block parser + `/review` daily revision queue ordered by prerequisites
+- [x] T16.3 Optional grounded AI flashcard generator ("Draft 3 recall cards from this note")
+- [x] T16.4 Obsidian / Markdown ZIP Importer (`POST /api/v1/import/markdown`) with wikilink resolution & preview
+- [x] T16.5 Quick Capture modal (`Ctrl+Shift+N`) for sub-3-second snippet/reference logging
 
 **Done when:** A developer can import existing Markdown notes, explore their knowledge graph, capture daily snippets in seconds, and complete a 5-minute prerequisite-ordered daily review session.
 

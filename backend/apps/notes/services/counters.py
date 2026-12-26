@@ -92,6 +92,7 @@ def rebuild_derived_data(
     from apps.notes.markdown import render_markdown
     from apps.notes.services.links import sync_note_links
     from apps.notes.services.notes import _extract_summary
+    from apps.notes.services.recall import sync_markdown_recall_cards
     from apps.search.embeddings import sync_note_embeddings
 
     stats = {"notes": 0, "books": 0, "users": 0, "embeddings": 0}
@@ -109,6 +110,7 @@ def rebuild_derived_data(
                             content_html=rendered_html,
                             summary=summary,
                         )
+                        sync_markdown_recall_cards(note)
                     if links:
                         sync_note_links(note, extracted_links)
             if search_vectors:

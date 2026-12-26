@@ -11,6 +11,7 @@ import {
   Search,
   Settings,
   User as UserIcon,
+  Zap,
 } from "lucide-react";
 import { logoutUser, User } from "@/lib/api";
 import AsciiAvatar from "@/components/AsciiAvatar";
@@ -23,6 +24,7 @@ interface NavbarProps {
   user: User | null;
   authLoading: boolean;
   onOpenMobileMenu: () => void;
+  onOpenQuickCapture?: () => void;
 }
 
 export default function Navbar({
@@ -30,6 +32,7 @@ export default function Navbar({
   user,
   authLoading,
   onOpenMobileMenu,
+  onOpenQuickCapture,
 }: NavbarProps) {
   const [searchOpen, setSearchOpen] = useState(false);
 
@@ -96,6 +99,19 @@ export default function Navbar({
               <>
                 {user ? (
                   <>
+                    {onOpenQuickCapture && (
+                      <Button
+                        type="button"
+                        size="icon"
+                        variant="ghost"
+                        onClick={onOpenQuickCapture}
+                        title="Quick Capture (Ctrl+Shift+N / Alt+N)"
+                        aria-label="Quick Capture"
+                        className="h-8 w-8 text-text-secondary hover:text-accent"
+                      >
+                        <Zap className="h-4 w-4" />
+                      </Button>
+                    )}
                     <Button asChild size="sm" variant="primary">
                       <Link href="/new" className="hover:no-underline">
                         <Plus className="h-3.5 w-3.5" />

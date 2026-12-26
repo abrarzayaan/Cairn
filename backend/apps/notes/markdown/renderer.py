@@ -13,6 +13,7 @@ from selectolax.parser import HTMLParser
 from apps.notes.markdown.plugins import (
     footnote_plugin,
     image_as_link_plugin,
+    recall_block_plugin,
     tasklist_plugin,
     wikilink_plugin,
 )
@@ -112,6 +113,7 @@ def _create_md() -> MarkdownIt:
     md.use(image_as_link_plugin)
     md.use(tasklist_plugin)
     md.use(footnote_plugin)
+    md.use(recall_block_plugin)
     return md
 
 
@@ -182,3 +184,20 @@ def render_markdown(content_md: str) -> tuple[str, list[tuple[str, str]]]:
             unique_links.append((ref, link_type))
 
     return final_html, unique_links
+
+
+def extract_recall_blocks(content_md: str) -> list[tuple[str, str]]:
+    """Extract unique (prompt, answer) recall card pairs from :::recall Markdown blocks."""
+    if not content_md or ":::recall" not in content_md.lower():
+        return []
+    env: dict = {}
+    _MD_ENGINE.parse(content_md, env)
+    raw_cards: list[tuple[str, str]] = env.get("recall_cards", [])
+    seen: set[str] = set()
+    unique: list[tuple[str, str]] = []
+    for prompt, answer in raw_cards:
+        key = " ".join(prompt.lower().split())
+        if key not in seen:
+            seen.add(key)
+            unique.append((prompt, answer))
+    return unique

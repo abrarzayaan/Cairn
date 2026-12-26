@@ -9,6 +9,11 @@ from markdown_it.token import Token
 WIKILINK_PREFIXES = ("prereq:", "deep:")
 FOOTNOTE_DEF_RE = re.compile(r"^\[\^([A-Za-z0-9_-]+)\]:\s*(.+)$")
 FOOTNOTE_REF_RE = re.compile(r"^\[\^([A-Za-z0-9_-]+)\]")
+RECALL_OPEN_RE = re.compile(r"^:::recall\s*$", re.IGNORECASE)
+RECALL_CLOSE_RE = re.compile(r"^:::\s*$")
+RECALL_Q_RE = re.compile(r"^(?:q|question)\s*:\s*(.*)$", re.IGNORECASE)
+RECALL_A_RE = re.compile(r"^(?:a|answer)\s*:\s*(.*)$", re.IGNORECASE)
+MAX_RECALL_BLOCKS_PER_NOTE = 30
 
 
 def parse_wikilink_inner(raw: str) -> tuple[str, str, str] | None:
@@ -233,9 +238,7 @@ def footnote_plugin(md: MarkdownIt) -> None:
         fn_id = escape(meta["id"], quote=True)
         num = meta["num"]
         return (
-            f'<sup class="footnote-ref">'
-            f'<a href="#fn-{fn_id}" id="fnref-{fn_id}">[{num}]</a>'
-            f"</sup>"
+            f'<sup class="footnote-ref"><a href="#fn-{fn_id}" id="fnref-{fn_id}">[{num}]</a></sup>'
         )
 
     def footnote_tail(state) -> None:
@@ -257,9 +260,7 @@ def footnote_plugin(md: MarkdownIt) -> None:
 
         section = Token("html_block", "", 0)
         section.content = (
-            '<section class="footnotes"><hr /><ol>'
-            + "".join(items_html)
-            + "</ol></section>\n"
+            '<section class="footnotes"><hr /><ol>' + "".join(items_html) + "</ol></section>\n"
         )
         state.tokens.append(section)
 
@@ -267,3 +268,107 @@ def footnote_plugin(md: MarkdownIt) -> None:
     md.inline.ruler.before("link", "footnote_ref", footnote_inline)
     md.add_render_rule("footnote_ref", render_footnote_ref)
     md.core.ruler.after("inline", "footnote_tail", footnote_tail)
+
+
+def _parse_recall_lines(lines: list[str]) -> tuple[str, str] | None:
+    """Parse inner lines of a :::recall block into (prompt, answer)."""
+    q_lines: list[str] = []
+    a_lines: list[str] = []
+    mode = "q"
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped:
+            if mode == "a" and a_lines:
+                a_lines.append("")
+            elif mode == "q" and q_lines:
+                q_lines.append("")
+            continue
+
+        a_match = RECALL_A_RE.match(stripped)
+        if a_match and mode == "q":
+            mode = "a"
+            first_a = a_match.group(1).strip()
+            if first_a:
+                a_lines.append(first_a)
+            continue
+
+        q_match = RECALL_Q_RE.match(stripped)
+        if q_match and mode == "q" and not q_lines:
+            first_q = q_match.group(1).strip()
+            if first_q:
+                q_lines.append(first_q)
+            continue
+
+        if mode == "q":
+            q_lines.append(stripped)
+        else:
+            a_lines.append(stripped)
+
+    prompt = "\n".join(q_lines).strip()
+    answer = "\n".join(a_lines).strip()
+    if not prompt or not answer:
+        return None
+    return prompt[:1000], answer[:4000]
+
+
+def recall_block_plugin(md: MarkdownIt) -> None:
+    """Parse :::recall ... ::: fenced Q&A blocks into sanitized HTML and env['recall_cards']."""
+
+    def recall_block(state, start_line: int, end_line: int, silent: bool) -> bool:
+        pos = state.bMarks[start_line] + state.tShift[start_line]
+        max_pos = state.eMarks[start_line]
+        first_line = state.src[pos:max_pos]
+
+        if not RECALL_OPEN_RE.match(first_line):
+            return False
+
+        next_line = start_line + 1
+        found_close = False
+        inner_lines: list[str] = []
+        while next_line < end_line:
+            l_pos = state.bMarks[next_line] + state.tShift[next_line]
+            l_max = state.eMarks[next_line]
+            line_text = state.src[l_pos:l_max]
+            if RECALL_CLOSE_RE.match(line_text):
+                found_close = True
+                break
+            inner_lines.append(line_text)
+            next_line += 1
+
+        if not found_close:
+            return False
+
+        parsed = _parse_recall_lines(inner_lines)
+        if not parsed:
+            return False
+
+        if silent:
+            return True
+
+        prompt, answer = parsed
+        if isinstance(state.env, dict):
+            cards = state.env.setdefault("recall_cards", [])
+            if len(cards) < MAX_RECALL_BLOCKS_PER_NOTE:
+                cards.append((prompt, answer))
+
+        token = state.push("recall_block", "div", 0)
+        token.block = True
+        token.meta = {"prompt": prompt, "answer": answer}
+        state.line = next_line + 1
+        return True
+
+    def render_recall_block(self, tokens, idx, options, env):
+        meta = tokens[idx].meta
+        prompt_html = escape(meta["prompt"], quote=False).replace("\n", "<br />")
+        answer_html = escape(meta["answer"], quote=False).replace("\n", "<br />")
+        return (
+            '<div class="recall-block">'
+            '<div class="recall-block-label">Recall Card</div>'
+            f'<div class="recall-block-q"><strong>Q:</strong> {prompt_html}</div>'
+            f'<div class="recall-block-a"><strong>A:</strong> {answer_html}</div>'
+            "</div>\n"
+        )
+
+    md.block.ruler.after("fence", "recall_block", recall_block)
+    md.add_render_rule("recall_block", render_recall_block)

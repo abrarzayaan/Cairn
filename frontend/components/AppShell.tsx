@@ -1,9 +1,16 @@
 "use client";
 
-import { Suspense, useEffect, useState } from "react";
-import { Category, fetchCategories, fetchMe, User } from "@/lib/api";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import {
+  Category,
+  fetchCategories,
+  fetchMe,
+  fetchReviewSummary,
+  User,
+} from "@/lib/api";
 import Navbar from "@/components/Navbar";
 import NavigationProgress from "@/components/NavigationProgress";
+import QuickCaptureModal from "@/components/QuickCaptureModal";
 import Sidebar from "@/components/Sidebar";
 import { TooltipProvider } from "@/components/ui/Tooltip";
 
@@ -19,8 +26,14 @@ export default function AppShell({
   const [user, setUser] = useState<User | null>(null);
   const [authLoading, setAuthLoading] = useState(true);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [dueReviewCount, setDueReviewCount] = useState(0);
+  const [quickCaptureOpen, setQuickCaptureOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+
+  const refreshReviewCount = useCallback(() => {
+    fetchReviewSummary().then((summary) => setDueReviewCount(summary.due_count));
+  }, []);
 
   useEffect(() => {
     try {
@@ -34,11 +47,35 @@ export default function AppShell({
       .then((res) => {
         if (res.authenticated && res.user) {
           setUser(res.user);
-          return fetchCategories().then((cats) => setCategories(cats));
+          return Promise.all([
+            fetchCategories().then((cats) => setCategories(cats)),
+            fetchReviewSummary().then((s) => setDueReviewCount(s.due_count)),
+          ]);
         }
       })
       .finally(() => setAuthLoading(false));
   }, []);
+
+  useEffect(() => {
+    if (!user) return;
+    const onReviewUpdated = () => refreshReviewCount();
+    const onKeyDown = (e: KeyboardEvent) => {
+      const isCtrlShiftN =
+        (e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "n";
+      const isAltN =
+        e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "n";
+      if (isCtrlShiftN || isAltN) {
+        e.preventDefault();
+        setQuickCaptureOpen((prev) => !prev);
+      }
+    };
+    window.addEventListener("cairn:review-updated", onReviewUpdated);
+    window.addEventListener("keydown", onKeyDown);
+    return () => {
+      window.removeEventListener("cairn:review-updated", onReviewUpdated);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [user, refreshReviewCount]);
 
   const handleToggleCollapse = () => {
     setCollapsed((prev) => {
@@ -63,12 +100,14 @@ export default function AppShell({
           user={user}
           authLoading={authLoading}
           onOpenMobileMenu={() => setMobileOpen(true)}
+          onOpenQuickCapture={() => setQuickCaptureOpen(true)}
         />
 
         <div className="flex flex-1">
           <Sidebar
             user={user}
             categories={categories}
+            dueReviewCount={dueReviewCount}
             onCategoryCreated={(cat) =>
               setCategories((prev) => [...prev, cat])
             }
@@ -100,6 +139,12 @@ export default function AppShell({
           </div>
         </div>
       </div>
+      {user && (
+        <QuickCaptureModal
+          open={quickCaptureOpen}
+          onOpenChange={setQuickCaptureOpen}
+        />
+      )}
     </TooltipProvider>
   );
 }

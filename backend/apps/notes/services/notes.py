@@ -33,6 +33,7 @@ def _extract_summary(content_html: str) -> str:
     collapsed = " ".join(text.split())
     return collapsed[:200]
 
+
 TAG_REGEX = re.compile(r"^[a-z0-9-]+$")
 MAX_NOTE_REFERENCES = 20
 VALID_REFERENCE_TYPES = ("video", "image", "link")
@@ -81,10 +82,7 @@ def visible_notes_q(viewer) -> Q:
         visibility="public",
         moderation="ok",
         author__is_banned=False,
-    ) & (
-        Q(book__isnull=True)
-        | Q(book__visibility="public", book__moderation="ok")
-    )
+    ) & (Q(book__isnull=True) | Q(book__visibility="public", book__moderation="ok"))
     if viewer and viewer.is_authenticated:
         return public_q | Q(author_id=viewer.id)
     return public_q
@@ -304,7 +302,11 @@ def create_note(
 
     book = None
     if book_id is not None:
-        book = Book.objects.select_related("author", "category").filter(id=book_id, author=author).first()
+        book = (
+            Book.objects.select_related("author", "category")
+            .filter(id=book_id, author=author)
+            .first()
+        )
         if not book:
             raise ValidationError("Book not found or not owned by you.")
 
@@ -317,6 +319,7 @@ def create_note(
 
     with transaction.atomic():
         from apps.notes.services.links import resolve_pending_links_for, sync_note_links
+        from apps.notes.services.recall import sync_markdown_recall_cards
 
         if sequence is not None:
             resolved_seq = sequence
@@ -355,6 +358,7 @@ def create_note(
 
         sync_note_links(note, extracted_links)
         resolve_pending_links_for(note)
+        sync_markdown_recall_cards(note)
         update_note_search_vector(note, tag_names=tag_names)
         sync_book_counters(note.book_id)
         sync_user_counters(author.id)
@@ -386,6 +390,7 @@ def update_note(
 
     with transaction.atomic():
         from apps.notes.services.links import resolve_pending_links_for, sync_note_links
+        from apps.notes.services.recall import sync_markdown_recall_cards
 
         note = (
             Note.objects.select_for_update()
@@ -486,6 +491,7 @@ def update_note(
 
         if extracted_links is not None:
             sync_note_links(note, extracted_links)
+            sync_markdown_recall_cards(note)
 
         if title is not None or custom_slug is not None or visibility is not None:
             resolve_pending_links_for(note)

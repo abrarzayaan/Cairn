@@ -2,6 +2,7 @@ from django.conf import settings
 from django.contrib.postgres.search import SearchVectorField
 from django.db import models
 from django.db.models.functions import Lower
+from django.utils import timezone
 
 
 class Tag(models.Model):
@@ -447,3 +448,61 @@ class NoteReference(models.Model):
     def __str__(self):
         label = self.title or self.url
         return f"{self.note.slug} ref: {label}"
+
+
+class RecallCard(models.Model):
+    """Spaced-repetition active recall card linked to a note (strictly private to author)."""
+
+    ORIGIN_CHOICES = [
+        ("markdown", "Markdown"),
+        ("manual", "Manual"),
+        ("ai", "AI"),
+    ]
+
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="recall_cards",
+    )
+    author = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="recall_cards",
+    )
+    source_key = models.CharField(max_length=64, default="", blank=True)
+    origin = models.CharField(
+        max_length=16,
+        default="markdown",
+        choices=ORIGIN_CHOICES,
+    )
+    prompt = models.TextField()
+    answer = models.TextField()
+    ease_factor = models.FloatField(default=2.5)
+    interval_days = models.PositiveIntegerField(default=0)
+    repetitions = models.PositiveIntegerField(default=0)
+    lapses = models.PositiveIntegerField(default=0)
+    due_at = models.DateTimeField(default=timezone.now)
+    last_reviewed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "recall_cards"
+        ordering = ["due_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(origin__in=["markdown", "manual", "ai"]),
+                name="recall_cards_origin_check",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(ease_factor__gte=1.3),
+                name="recall_cards_ease_check",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["author", "due_at"], name="recall_cards_author_due_idx"),
+            models.Index(fields=["note", "origin"], name="recall_cards_note_origin_idx"),
+        ]
+
+    def __str__(self):
+        return f"RecallCard({self.note_id}): {self.prompt[:40]}"

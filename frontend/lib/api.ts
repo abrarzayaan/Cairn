@@ -829,4 +829,302 @@ export async function revokeApiToken(tokenId: number): Promise<void> {
   }
 }
 
+export interface GraphBookFacet {
+  id: number;
+  title: string;
+  slug: string;
+}
+
+export interface GraphNode {
+  key: string;
+  id: number | null;
+  title: string;
+  slug: string | null;
+  author_username: string | null;
+  book_id: number | null;
+  book_title: string | null;
+  book_slug: string | null;
+  visibility: string;
+  is_published: boolean;
+  tags: string[];
+  status: "ok" | "missing" | "private";
+  layer: number;
+  in_degree: number;
+  out_degree: number;
+  has_missing_links: boolean;
+  is_orphan: boolean;
+}
+
+export interface GraphEdge {
+  source: string;
+  target: string;
+  link_type: "prereq" | "deep" | "related" | string;
+}
+
+export interface UserGraphData {
+  username: string;
+  is_self: boolean;
+  nodes: GraphNode[];
+  edges: GraphEdge[];
+  books: GraphBookFacet[];
+  tags: string[];
+  stats: {
+    total_notes: number;
+    total_edges: number;
+    missing_links: number;
+    orphan_notes: number;
+  };
+  truncated: boolean;
+}
+
+export async function fetchUserGraph(
+  username: string,
+  params?: { book?: string; tag?: string; broken_only?: boolean }
+): Promise<UserGraphData> {
+  const sp = new URLSearchParams();
+  if (params?.book) sp.set("book", params.book);
+  if (params?.tag) sp.set("tag", params.tag);
+  if (params?.broken_only) sp.set("broken_only", "true");
+  const qs = sp.toString();
+  const res = await fetch(
+    `/api/v1/users/${encodeURIComponent(username)}/graph${qs ? `?${qs}` : ""}`,
+    { cache: "no-store", credentials: "include" }
+  );
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not load knowledge graph"));
+  }
+  return await res.json();
+}
+
+export interface ReviewSummary {
+  due_count: number;
+  total_cards: number;
+  reviewed_today: number;
+}
+
+export interface RecallCardItem {
+  id: number;
+  note_id: number;
+  note_title: string;
+  note_slug: string;
+  author_username: string;
+  book_title: string | null;
+  origin: "markdown" | "manual" | "ai" | string;
+  prompt: string;
+  answer: string;
+  ease_factor: number;
+  interval_days: number;
+  repetitions: number;
+  lapses: number;
+  due_at: string;
+  last_reviewed_at: string | null;
+  unlocks_titles: string[];
+}
+
+export interface ReviewQueueData extends ReviewSummary {
+  cards: RecallCardItem[];
+}
+
+export type RecallRating = "again" | "hard" | "good" | "easy";
+
+export async function fetchReviewSummary(): Promise<ReviewSummary> {
+  try {
+    const res = await fetch("/api/v1/review/summary", {
+      cache: "no-store",
+      credentials: "include",
+    });
+    if (!res.ok) return { due_count: 0, total_cards: 0, reviewed_today: 0 };
+    return await res.json();
+  } catch {
+    return { due_count: 0, total_cards: 0, reviewed_today: 0 };
+  }
+}
+
+export async function fetchReviewQueue(limit = 30): Promise<ReviewQueueData> {
+  const res = await fetch(`/api/v1/review/queue?limit=${limit}`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not load review queue"));
+  }
+  return await res.json();
+}
+
+export async function rateRecallCard(
+  cardId: number,
+  rating: RecallRating
+): Promise<RecallCardItem> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`/api/v1/review/cards/${cardId}/rate`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify({ rating }),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not submit review rating"));
+  }
+  return await res.json();
+}
+
+export async function fetchNoteRecallCards(noteId: number): Promise<RecallCardItem[]> {
+  const res = await fetch(`/api/v1/notes/${noteId}/recall-cards`, {
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (!res.ok) return [];
+  return await res.json();
+}
+
+export async function createNoteRecallCard(
+  noteId: number,
+  payload: { prompt: string; answer: string; origin?: "manual" | "ai" }
+): Promise<RecallCardItem> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`/api/v1/notes/${noteId}/recall-cards`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not save recall card"));
+  }
+  return await res.json();
+}
+
+export async function deleteRecallCard(cardId: number): Promise<void> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`/api/v1/review/cards/${cardId}`, {
+    method: "DELETE",
+    headers: {
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not delete recall card"));
+  }
+}
+
+export interface DraftRecallCard {
+  prompt: string;
+  answer: string;
+}
+
+export async function draftRecallCards(payload: {
+  title: string;
+  content_md: string;
+  count?: number;
+}): Promise<{ provider: string; cards: DraftRecallCard[] }> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch("/api/v1/notes/draft-recall-cards", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not draft recall cards"));
+  }
+  return await res.json();
+}
+
+export interface ImportNotePreview {
+  path: string;
+  title: string;
+  book_title: string | null;
+  sequence: number | null;
+  tags: string[];
+  visibility: string;
+  action: "create" | "skip";
+  link_count: number;
+  resolved_link_count: number;
+  slug: string | null;
+  note_id: number | null;
+}
+
+export interface MarkdownImportResult {
+  dry_run: boolean;
+  books_to_create: string[];
+  books_created: { id: number; title: string; slug: string }[];
+  notes: ImportNotePreview[];
+  created_count: number;
+  skipped_count: number;
+  total_links: number;
+  resolved_links: number;
+  warnings: string[];
+}
+
+export async function importMarkdownBundle(payload: {
+  zip_base64?: string | null;
+  files?: { path: string; content: string }[] | null;
+  dry_run: boolean;
+  default_visibility: "private" | "public";
+  create_books: boolean;
+  on_conflict: "rename" | "skip";
+}): Promise<MarkdownImportResult> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch("/api/v1/import/markdown", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Markdown import failed"));
+  }
+  return await res.json();
+}
+
+export interface QuickCaptureResult {
+  id: number;
+  title: string;
+  slug: string;
+  author_username: string;
+  visibility: string;
+  mode: string;
+  updated_at: string;
+}
+
+export async function submitQuickCapture(payload: {
+  mode: "note" | "scratchpad";
+  title?: string;
+  content_md?: string;
+  tags?: string[];
+  book_id?: number | null;
+  reference_url?: string;
+  reference_title?: string;
+  visibility?: "private" | "public";
+}): Promise<QuickCaptureResult> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch("/api/v1/notes/quick-capture", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Quick capture failed"));
+  }
+  return await res.json();
+}
+
+
 

@@ -6,14 +6,17 @@ import { useState } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
 import * as Separator from "@radix-ui/react-separator";
 import {
+  Brain,
   Compass,
   Folder,
   FolderPlus,
+  GitBranch,
   Hash,
   Home,
   PanelLeftClose,
   PanelLeftOpen,
   Settings,
+  Upload,
   User as UserIcon,
   X,
 } from "lucide-react";
@@ -33,6 +36,7 @@ import { Tooltip } from "@/components/ui/Tooltip";
 interface SidebarProps {
   user: User | null;
   categories: Category[];
+  dueReviewCount?: number;
   onCategoryCreated?: (cat: Category) => void;
   collapsed: boolean;
   onToggleCollapse: () => void;
@@ -44,6 +48,7 @@ function NavItem({
   href,
   icon: Icon,
   label,
+  badgeCount,
   active,
   collapsed,
   onClick,
@@ -51,6 +56,7 @@ function NavItem({
   href: string;
   icon: React.ComponentType<{ className?: string }>;
   label: string;
+  badgeCount?: number;
   active: boolean;
   collapsed: boolean;
   onClick?: () => void;
@@ -73,13 +79,21 @@ function NavItem({
           active ? "text-accent" : "text-text-tertiary",
         )}
       />
-      {!collapsed && <span className="truncate">{label}</span>}
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
+      {!collapsed && badgeCount !== undefined && badgeCount > 0 && (
+        <span className="rounded-sm bg-accent-light px-1.5 py-0.5 font-mono text-[10px] font-semibold text-accent">
+          {badgeCount}
+        </span>
+      )}
     </Link>
   );
 
   if (collapsed) {
     return (
-      <Tooltip content={label} side="right">
+      <Tooltip
+        content={badgeCount ? `${label} (${badgeCount})` : label}
+        side="right"
+      >
         {link}
       </Tooltip>
     );
@@ -90,6 +104,7 @@ function NavItem({
 export default function Sidebar({
   user,
   categories,
+  dueReviewCount = 0,
   onCategoryCreated,
   collapsed,
   onToggleCollapse,
@@ -153,6 +168,35 @@ export default function Sidebar({
               collapsed={isCollapsed}
               onClick={() => isMobile && onMobileOpenChange(false)}
             />
+            {user && (
+              <>
+                <NavItem
+                  href="/review"
+                  icon={Brain}
+                  label="Review"
+                  badgeCount={dueReviewCount}
+                  active={pathname === "/review"}
+                  collapsed={isCollapsed}
+                  onClick={() => isMobile && onMobileOpenChange(false)}
+                />
+                <NavItem
+                  href={`/u/${user.username}/graph`}
+                  icon={GitBranch}
+                  label="Graph"
+                  active={pathname === `/u/${user.username}/graph`}
+                  collapsed={isCollapsed}
+                  onClick={() => isMobile && onMobileOpenChange(false)}
+                />
+                <NavItem
+                  href="/import"
+                  icon={Upload}
+                  label="Import"
+                  active={pathname === "/import"}
+                  collapsed={isCollapsed}
+                  onClick={() => isMobile && onMobileOpenChange(false)}
+                />
+              </>
+            )}
           </nav>
 
           {/* Owner Desk Section */}

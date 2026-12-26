@@ -1,7 +1,8 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useState } from "react";
-import { Copy, Download, KeyRound, LogOut, Trash2 } from "lucide-react";
+import { Copy, Download, KeyRound, LogOut, Trash2, Upload } from "lucide-react";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -428,25 +429,33 @@ export default function SettingsPage() {
         )}
       </section>
 
-      {/* Export Section */}
+      {/* Export & Import Section */}
       <section className="border-b border-border-subtle pb-8">
         <h2 className="mb-2 text-base font-semibold text-text-primary">
-          Export data
+          Export &amp; Import
         </h2>
         <p className="mb-4 text-sm text-text-secondary">
-          Download a ZIP archive of all your notes (private, public, and
-          published) as Markdown files with YAML front matter.
+          Download a ZIP archive of all your notes as Markdown with YAML front
+          matter, or import an Obsidian vault / Markdown ZIP onto your desk.
         </p>
-        <Button
-          type="button"
-          variant="secondary"
-          size="md"
-          loading={exporting}
-          onClick={handleExportZip}
-        >
-          <Download className="h-3.5 w-3.5" />
-          Export ZIP
-        </Button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          <Button
+            type="button"
+            variant="secondary"
+            size="md"
+            loading={exporting}
+            onClick={handleExportZip}
+          >
+            <Download className="h-3.5 w-3.5" />
+            Export ZIP
+          </Button>
+          <Button asChild variant="secondary" size="md">
+            <Link href="/import" className="hover:no-underline">
+              <Upload className="h-3.5 w-3.5" />
+              Import Markdown / Obsidian ZIP
+            </Link>
+          </Button>
+        </div>
       </section>
 
       {/* Delete Account Section */}

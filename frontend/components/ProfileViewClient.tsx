@@ -7,6 +7,7 @@ import {
   ExternalLink,
   Folder,
   FolderPlus,
+  GitBranch,
   Plus,
   Settings,
   Trash2,
@@ -166,25 +167,36 @@ export default function ProfileViewClient({
             </div>
           </div>
 
-          {initialProfile.is_self && (
-            <div className="flex shrink-0 items-center gap-2">
-              <Button
-                type="button"
-                size="sm"
-                variant="primary"
-                onClick={() => setBookModalOpen(true)}
+          <div className="flex shrink-0 flex-wrap items-center gap-2">
+            <Button asChild size="sm" variant="secondary">
+              <Link
+                href={`/u/${initialProfile.username}/graph`}
+                className="hover:no-underline"
               >
-                <Plus className="h-3.5 w-3.5" />
-                New Book
-              </Button>
-              <Button asChild size="sm" variant="secondary">
-                <Link href="/settings" className="hover:no-underline">
-                  <Settings className="h-3.5 w-3.5" />
-                  Settings
-                </Link>
-              </Button>
-            </div>
-          )}
+                <GitBranch className="h-3.5 w-3.5" />
+                Graph
+              </Link>
+            </Button>
+            {initialProfile.is_self && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="primary"
+                  onClick={() => setBookModalOpen(true)}
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  New Book
+                </Button>
+                <Button asChild size="sm" variant="secondary">
+                  <Link href="/settings" className="hover:no-underline">
+                    <Settings className="h-3.5 w-3.5" />
+                    Settings
+                  </Link>
+                </Button>
+              </>
+            )}
+          </div>
         </div>
       </Card>
 
