@@ -13,18 +13,22 @@ async function loadGraph(user: string, cookieHeader: string) {
     process.env.BACKEND_INTERNAL_URL ||
     process.env.BACKEND_URL ||
     "http://127.0.0.1:8000";
-  const res = await fetch(
-    `${backendUrl}/api/v1/users/${encodeURIComponent(user)}/graph`,
-    {
-      headers: cookieHeader ? { Cookie: cookieHeader } : {},
-      cache: "no-store",
-    },
-  );
-  return {
-    status: res.status,
-    ok: res.ok,
-    data: res.ok ? ((await res.json()) as UserGraphData) : null,
-  };
+  try {
+    const res = await fetch(
+      `${backendUrl}/api/v1/users/${encodeURIComponent(user)}/graph`,
+      {
+        headers: cookieHeader ? { Cookie: cookieHeader } : {},
+        cache: "no-store",
+      },
+    );
+    return {
+      status: res.status,
+      ok: res.ok,
+      data: res.ok ? ((await res.json()) as UserGraphData) : null,
+    };
+  } catch {
+    return { status: 503, ok: false, data: null };
+  }
 }
 
 export async function generateMetadata({

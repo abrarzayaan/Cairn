@@ -385,12 +385,13 @@ export default function GraphCanvas3D({
       window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
 
     let width = container.clientWidth || 840;
-    let height = 580;
+    let height = container.clientHeight || 520;
+    let isInViewport = true;
 
     const syncSize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = container.clientWidth || 840;
-      height = 580;
+      height = container.clientHeight || 520;
       canvas.width = Math.floor(width * dpr);
       canvas.height = Math.floor(height * dpr);
       canvas.style.width = `${width}px`;
@@ -402,10 +403,24 @@ export default function GraphCanvas3D({
     const ro = new ResizeObserver(syncSize);
     ro.observe(container);
 
+    const io = new IntersectionObserver(
+      (entries) => {
+        isInViewport = entries[0]?.isIntersecting ?? true;
+      },
+      { threshold: 0.01 },
+    );
+    io.observe(container);
+
     let rafId = 0;
     let lastTime = performance.now();
 
     const renderFrame = (now: number) => {
+      // Skip all canvas math & GPU draws while tab is hidden or canvas is offscreen
+      if (document.hidden || !isInViewport) {
+        lastTime = now;
+        rafId = requestAnimationFrame(renderFrame);
+        return;
+      }
       const dtMs = Math.min(40, now - lastTime);
       lastTime = now;
       const dtScale = dtMs / 16.67;
@@ -868,6 +883,7 @@ export default function GraphCanvas3D({
     return () => {
       cancelAnimationFrame(rafId);
       ro.disconnect();
+      io.disconnect();
     };
   }, []);
 
@@ -983,7 +999,10 @@ export default function GraphCanvas3D({
   }, [hoveredNode, tree.nodeMap]);
 
   return (
-    <div ref={containerRef} className="relative h-[580px] w-full">
+    <div
+      ref={containerRef}
+      className="relative h-[380px] w-full sm:h-[480px] lg:h-[580px]"
+    >
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
@@ -998,7 +1017,7 @@ export default function GraphCanvas3D({
       />
 
       {/* Top-left subtle interaction guide */}
-      <div className="pointer-events-none absolute left-3 top-3 rounded-sm border border-border-subtle bg-surface-0/85 px-2.5 py-1 font-mono text-[10px] text-text-tertiary">
+      <div className="pointer-events-none absolute left-2.5 top-2.5 hidden rounded-sm border border-border-subtle bg-surface-0/85 px-2.5 py-1 font-mono text-[10px] text-text-tertiary sm:block">
         Desk → Category → Book → Note · Drag to orbit · Click any node to focus
       </div>
 

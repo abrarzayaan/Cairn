@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
@@ -15,9 +16,12 @@ import {
 } from "lucide-react";
 import { logoutUser, User } from "@/lib/api";
 import AsciiAvatar from "@/components/AsciiAvatar";
-import SearchPalette from "@/components/SearchPalette";
 import ThemeToggle from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/Button";
+
+const SearchPalette = dynamic(() => import("@/components/SearchPalette"), {
+  ssr: false,
+});
 
 interface NavbarProps {
   initialTheme?: string;
@@ -80,11 +84,17 @@ export default function Navbar({
           <button
             type="button"
             onClick={() => setSearchOpen(true)}
-            className="flex h-8 w-full max-w-md items-center justify-between gap-2 rounded-sm border border-border-default bg-surface-1 px-3 text-xs text-text-tertiary transition-colors hover:border-border-strong hover:text-text-secondary"
+            aria-label="Search docs, books, and developers"
+            className="flex h-8 min-w-0 flex-1 max-w-md items-center justify-between gap-2 rounded-sm border border-border-default bg-surface-1 px-2.5 sm:px-3 text-xs text-text-tertiary transition-colors hover:border-border-strong hover:text-text-secondary"
           >
-            <span className="flex items-center gap-2 truncate">
+            <span className="flex min-w-0 items-center gap-2 truncate">
               <Search className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">Search docs, books, @devs...</span>
+              <span className="truncate">
+                <span className="sm:hidden">Search...</span>
+                <span className="hidden sm:inline">
+                  Search docs, books, @devs...
+                </span>
+              </span>
             </span>
             <kbd className="hidden rounded-sm border border-border-default bg-surface-0 px-1.5 py-0.5 font-mono text-[10px] text-text-tertiary sm:inline">
               Ctrl+K
@@ -193,11 +203,13 @@ export default function Navbar({
         </div>
       </header>
 
-      <SearchPalette
-        currentUsername={user?.username}
-        open={searchOpen}
-        onClose={() => setSearchOpen(false)}
-      />
+      {searchOpen && (
+        <SearchPalette
+          currentUsername={user?.username}
+          open={searchOpen}
+          onClose={() => setSearchOpen(false)}
+        />
+      )}
     </>
   );
 }

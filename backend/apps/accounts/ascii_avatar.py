@@ -22,7 +22,7 @@ MAX_IMAGE_PIXELS = 1_000_000  # 1 MP cap against decompression bombs
 CACHE_TTL_SECONDS = 3600  # 1 hour live-sync TTL
 NEGATIVE_CACHE_TTL_SECONDS = 120  # 2 min backoff when GitHub is unreachable
 MAX_MEMORY_CACHE_ENTRIES = 500
-GITHUB_AVATAR_TIMEOUT = (2.0, 3.0)  # (connect, read) seconds
+GITHUB_AVATAR_TIMEOUT = (1.2, 2.0)  # (connect, read) seconds — fail fast if GitHub is slow
 
 # Standard Unicode Braille dot bit positions in a 2x4 pixel cell
 _BRAILLE_BITS = (

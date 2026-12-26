@@ -38,6 +38,26 @@ const securityHeaders = [
 const nextConfig: NextConfig = {
   devIndicators: false,
   skipTrailingSlashRedirect: true,
+  compress: true,
+  poweredByHeader: false,
+  experimental: {
+    // Restore instant client-side router cache on repeat navigations (Next.js 15 defaults dynamic to 0)
+    staleTimes: {
+      dynamic: 30,
+      static: 180,
+    },
+    optimizePackageImports: [
+      "lucide-react",
+      "motion",
+      "@radix-ui/react-avatar",
+      "@radix-ui/react-dialog",
+      "@radix-ui/react-dropdown-menu",
+      "@radix-ui/react-scroll-area",
+      "@radix-ui/react-separator",
+      "@radix-ui/react-slot",
+      "@radix-ui/react-tooltip",
+    ],
+  },
   async headers() {
     return [
       {
@@ -47,7 +67,9 @@ const nextConfig: NextConfig = {
     ];
   },
   async rewrites() {
-    const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
+    // Use 127.0.0.1 explicitly to avoid Windows Node.js IPv6 (::1) fallback stalls on every API request
+    const backendUrl =
+      process.env.BACKEND_INTERNAL_URL || "http://127.0.0.1:8000";
     return [
       {
         source: "/api/:path*",

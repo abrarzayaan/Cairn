@@ -279,6 +279,7 @@ def get_note_by_slug(
     )
     serialized.content_html = resolve_wikilinks_html(note.content_html, note, viewer)
     direct_prereqs = [PathNodeOut(**p) for p in get_direct_prerequisites(note, viewer)]
+    backlinks = [BacklinkItem(**b) for b in get_backlinks(note, viewer)]
     return NoteDetailResponse(
         note=serialized,
         redirected=redirected,
@@ -286,6 +287,7 @@ def get_note_by_slug(
         chapters=chapters_out,
         prev_chapter=prev_chapter,
         next_chapter=next_chapter,
+        backlinks=backlinks,
     )
 
 

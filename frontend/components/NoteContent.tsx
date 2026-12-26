@@ -45,9 +45,14 @@ export default function NoteContent({ html, backlinks }: NoteContentProps) {
       if (!noteId) return;
 
       const rect = target.getBoundingClientRect();
+      const tooltipW = Math.min(288, window.innerWidth - 24);
+      const rawTop =
+        rect.bottom + 140 > window.innerHeight
+          ? Math.max(12, rect.top - 120)
+          : rect.bottom + 8;
       setCoords({
-        top: rect.bottom + window.scrollY + 8,
-        left: Math.min(rect.left + window.scrollX, window.innerWidth - 320),
+        top: rawTop,
+        left: Math.max(12, Math.min(rect.left, window.innerWidth - tooltipW - 12)),
       });
 
       if (cacheRef.current[noteId]) {

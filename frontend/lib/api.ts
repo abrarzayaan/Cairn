@@ -9,19 +9,71 @@ export interface AuthStatus {
   user: User | null;
 }
 
-export async function fetchMe(): Promise<AuthStatus> {
-  try {
-    const res = await fetch("/api/v1/auth/me", {
-      cache: "no-store",
-      credentials: "include",
-    });
-    if (!res.ok) {
-      return { authenticated: false, user: null };
-    }
-    return await res.json();
-  } catch {
-    return { authenticated: false, user: null };
+// Lightweight in-memory GET deduplication & short-TTL cache (invalidated on mutations)
+const _cacheData = new Map<string, { value: unknown; expiresAt: number }>();
+const _inFlight = new Map<string, Promise<unknown>>();
+
+function cachedFetch<T>(
+  key: string,
+  ttlMs: number,
+  fetcher: () => Promise<T>,
+  shouldCache: (val: T) => boolean = () => true,
+): Promise<T> {
+  const now = Date.now();
+  const hit = _cacheData.get(key);
+  if (hit && hit.expiresAt > now) {
+    return Promise.resolve(hit.value as T);
   }
+  const pending = _inFlight.get(key);
+  if (pending) {
+    return pending as Promise<T>;
+  }
+  const req = fetcher()
+    .then((val) => {
+      if (shouldCache(val)) {
+        _cacheData.set(key, { value: val, expiresAt: Date.now() + ttlMs });
+      }
+      return val;
+    })
+    .finally(() => {
+      _inFlight.delete(key);
+    });
+  _inFlight.set(key, req);
+  return req;
+}
+
+export function invalidateClientCache(prefixes?: string[]): void {
+  if (!prefixes || prefixes.length === 0) {
+    _cacheData.clear();
+    return;
+  }
+  for (const key of Array.from(_cacheData.keys())) {
+    if (prefixes.some((p) => key.startsWith(p))) {
+      _cacheData.delete(key);
+    }
+  }
+}
+
+export async function fetchMe(force = false): Promise<AuthStatus> {
+  if (force) invalidateClientCache(["me"]);
+  return cachedFetch(
+    "me",
+    30_000,
+    async () => {
+      try {
+        const res = await fetch("/api/v1/auth/me", {
+          cache: "no-store",
+          credentials: "include",
+        });
+        if (!res.ok) {
+          return { authenticated: false, user: null };
+        }
+        return await res.json();
+      } catch {
+        return { authenticated: false, user: null };
+      }
+    },
+  );
 }
 
 export async function updateBio(bio: string): Promise<User> {
@@ -39,6 +91,7 @@ export async function updateBio(bio: string): Promise<User> {
     const err = await res.json();
     throw new Error(err?.detail?.error?.message || err?.detail?.[0]?.msg || "Failed to update bio");
   }
+  invalidateClientCache(["me"]);
   return await res.json();
 }
 
@@ -47,6 +100,7 @@ export async function logoutUser(): Promise<void> {
     method: "POST",
     credentials: "include",
   });
+  invalidateClientCache();
 }
 
 export async function logoutAllDevices(): Promise<{ ok: boolean; revoked: number }> {
@@ -61,6 +115,7 @@ export async function logoutAllDevices(): Promise<{ ok: boolean; revoked: number
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Could not sign out all sessions"));
   }
+  invalidateClientCache();
   return await res.json();
 }
 
@@ -249,15 +304,18 @@ export async function fetchNoteIdBySlug(username: string, slug: string): Promise
 }
 
 export async function fetchCategories(username?: string): Promise<Category[]> {
-  const sp = new URLSearchParams();
-  if (username) sp.set("username", username);
-  const url = `/api/v1/categories${sp.toString() ? `?${sp.toString()}` : ""}`;
-  const res = await fetch(url, {
-    cache: "no-store",
-    credentials: "include",
+  const key = `categories:${username || "self"}`;
+  return cachedFetch(key, 30_000, async () => {
+    const sp = new URLSearchParams();
+    if (username) sp.set("username", username);
+    const url = `/api/v1/categories${sp.toString() ? `?${sp.toString()}` : ""}`;
+    const res = await fetch(url, {
+      cache: "no-store",
+      credentials: "include",
+    });
+    if (!res.ok) return [];
+    return await res.json();
   });
-  if (!res.ok) return [];
-  return await res.json();
 }
 
 export async function fetchSuggestedCategories(): Promise<Category[]> {
@@ -286,6 +344,7 @@ export async function createCategory(payload: {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to create category"));
   }
+  invalidateClientCache(["categories:", "home"]);
   return await res.json();
 }
 
@@ -324,15 +383,18 @@ export async function deleteCategory(categoryId: number): Promise<void> {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to delete category"));
   }
+  invalidateClientCache(["categories:", "home"]);
 }
 
 export async function fetchMyBooks(): Promise<BookSummary[]> {
-  const res = await fetch("/api/v1/books/mine", {
-    cache: "no-store",
-    credentials: "include",
+  return cachedFetch("my-books", 25_000, async () => {
+    const res = await fetch("/api/v1/books/mine", {
+      cache: "no-store",
+      credentials: "include",
+    });
+    if (!res.ok) return [];
+    return await res.json();
   });
-  if (!res.ok) return [];
-  return await res.json();
 }
 
 export async function fetchBooks(params?: {
@@ -386,6 +448,7 @@ export async function createBook(payload: {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to create book"));
   }
+  invalidateClientCache(["my-books", "categories:", "home", "activity:"]);
   return await res.json();
 }
 
@@ -474,6 +537,7 @@ export async function createNote(payload: {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to create note"));
   }
+  invalidateClientCache(["home", "my-books", "review-summary", "activity:"]);
   return await res.json();
 }
 
@@ -505,6 +569,7 @@ export async function updateNote(
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to save note"));
   }
+  invalidateClientCache(["home", "my-books", "review-summary", "activity:"]);
   return await res.json();
 }
 
@@ -520,6 +585,7 @@ export async function deleteNote(noteId: number): Promise<void> {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Failed to delete note"));
   }
+  invalidateClientCache(["home", "my-books", "review-summary", "activity:"]);
 }
 
 export async function renderMarkdownPreview(content_md: string): Promise<{
@@ -704,15 +770,18 @@ export interface UserProfile {
   is_self: boolean;
 }
 
-export async function fetchHomeFeed(): Promise<HomeFeed> {
-  const res = await fetch("/api/v1/home", {
-    cache: "no-store",
-    credentials: "include",
+export async function fetchHomeFeed(force = false): Promise<HomeFeed> {
+  if (force) invalidateClientCache(["home"]);
+  return cachedFetch("home", 15_000, async () => {
+    const res = await fetch("/api/v1/home", {
+      cache: "no-store",
+      credentials: "include",
+    });
+    if (!res.ok) {
+      throw new Error("Failed to load workspace feed");
+    }
+    return await res.json();
   });
-  if (!res.ok) {
-    throw new Error("Failed to load workspace feed");
-  }
-  return await res.json();
 }
 
 export interface AsciiAvatarData {
@@ -932,17 +1001,20 @@ export interface ReviewQueueData extends ReviewSummary {
 
 export type RecallRating = "again" | "hard" | "good" | "easy";
 
-export async function fetchReviewSummary(): Promise<ReviewSummary> {
-  try {
-    const res = await fetch("/api/v1/review/summary", {
-      cache: "no-store",
-      credentials: "include",
-    });
-    if (!res.ok) return { due_count: 0, total_cards: 0, reviewed_today: 0 };
-    return await res.json();
-  } catch {
-    return { due_count: 0, total_cards: 0, reviewed_today: 0 };
-  }
+export async function fetchReviewSummary(force = false): Promise<ReviewSummary> {
+  if (force) invalidateClientCache(["review-summary"]);
+  return cachedFetch("review-summary", 20_000, async () => {
+    try {
+      const res = await fetch("/api/v1/review/summary", {
+        cache: "no-store",
+        credentials: "include",
+      });
+      if (!res.ok) return { due_count: 0, total_cards: 0, reviewed_today: 0 };
+      return await res.json();
+    } catch {
+      return { due_count: 0, total_cards: 0, reviewed_today: 0 };
+    }
+  });
 }
 
 export async function fetchReviewQueue(limit = 30): Promise<ReviewQueueData> {
@@ -973,6 +1045,7 @@ export async function rateRecallCard(
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Could not submit review rating"));
   }
+  invalidateClientCache(["review-summary", "activity:"]);
   return await res.json();
 }
 
@@ -1128,6 +1201,7 @@ export async function submitQuickCapture(payload: {
   if (!res.ok) {
     throw new Error(await extractErrorMessage(res, "Quick capture failed"));
   }
+  invalidateClientCache(["home", "my-books", "review-summary", "activity:"]);
   return await res.json();
 }
 
@@ -1154,16 +1228,24 @@ export async function fetchUserActivity(
   username: string,
   days = 365
 ): Promise<UserActivityData | null> {
-  try {
-    const res = await fetch(
-      `/api/v1/users/${encodeURIComponent(username)}/activity?days=${days}`,
-      { cache: "no-store", credentials: "include" }
-    );
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
+  const key = `activity:${username.toLowerCase()}:${days}`;
+  return cachedFetch(
+    key,
+    60_000,
+    async () => {
+      try {
+        const res = await fetch(
+          `/api/v1/users/${encodeURIComponent(username)}/activity?days=${days}`,
+          { cache: "no-store", credentials: "include" }
+        );
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    },
+    (val) => val !== null,
+  );
 }
 
 

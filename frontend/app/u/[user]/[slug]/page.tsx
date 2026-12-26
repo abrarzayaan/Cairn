@@ -93,10 +93,6 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function NotePage({ params }: PageProps) {
   const { user, slug } = await params;
-  const backendUrl =
-    process.env.BACKEND_INTERNAL_URL ||
-    process.env.BACKEND_URL ||
-    "http://127.0.0.1:8000";
   const cookieStore = await cookies();
   const cookieHeader = cookieStore.toString();
 
@@ -115,19 +111,10 @@ export default async function NotePage({ params }: PageProps) {
     redirect(`/u/${user}/${note.slug}`);
   }
 
-  // Fetch viewer-filtered backlinks
-  let backlinks: BacklinkItem[] = [];
-  try {
-    const blRes = await fetch(`${backendUrl}/api/v1/notes/${note.id}/backlinks`, {
-      cache: "no-store",
-      headers: cookieHeader ? { cookie: cookieHeader } : undefined,
-    });
-    if (blRes.ok) {
-      backlinks = await blRes.json();
-    }
-  } catch {
-    // Backlinks fail gracefully
-  }
+  // Backlinks are bundled directly in NoteDetailResponse (eliminates serial SSR waterfall)
+  const backlinks: BacklinkItem[] = Array.isArray(data.backlinks)
+    ? data.backlinks
+    : [];
 
   const isPrivate = note.visibility === "private";
   const updatedDate = new Date(note.updated_at).toLocaleDateString("en-US", {

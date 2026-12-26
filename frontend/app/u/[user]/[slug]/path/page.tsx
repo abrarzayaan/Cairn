@@ -30,7 +30,10 @@ export async function generateMetadata({ params }: PageProps): Promise<Metadata>
 
 export default async function ReadingPathPage({ params }: PageProps) {
   const { user, slug } = await params;
-  const backendUrl = process.env.BACKEND_INTERNAL_URL || "http://localhost:8000";
+  const backendUrl =
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.BACKEND_URL ||
+    "http://127.0.0.1:8000";
   const cookieStore = await cookies();
   const cookieHeader = cookieStore.toString();
 

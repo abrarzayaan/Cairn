@@ -74,6 +74,7 @@ export default function ContributionHeatmap({
   } | null>(null);
   const [pinnedCell, setPinnedCell] = useState<DayCell | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -146,6 +147,13 @@ export default function ContributionHeatmap({
     return { weeks: weeksArr, monthLabels: months };
   }, [activity]);
 
+  // Auto-scroll horizontally to the latest (rightmost) weeks on mobile/narrow viewports
+  useEffect(() => {
+    if (!loading && scrollRef.current) {
+      scrollRef.current.scrollLeft = scrollRef.current.scrollWidth;
+    }
+  }, [loading, activity]);
+
   const handleCellEnter = (
     e: React.MouseEvent<HTMLButtonElement>,
     cell: DayCell,
@@ -153,8 +161,12 @@ export default function ContributionHeatmap({
     if (!cell.inRange || !wrapperRef.current) return;
     const wrapRect = wrapperRef.current.getBoundingClientRect();
     const cellRect = e.currentTarget.getBoundingClientRect();
+    const halfPop = Math.min(128, wrapRect.width / 2 - 8);
     const rawLeft = cellRect.left - wrapRect.left + cellRect.width / 2;
-    const clampedLeft = Math.max(130, Math.min(wrapRect.width - 130, rawLeft));
+    const clampedLeft = Math.max(
+      halfPop,
+      Math.min(wrapRect.width - halfPop, rawLeft),
+    );
     setHovered({
       cell,
       left: clampedLeft,
@@ -197,7 +209,10 @@ export default function ContributionHeatmap({
         className="relative"
         onMouseLeave={() => setHovered(null)}
       >
-        <div className="overflow-x-auto pb-1">
+        <div
+          ref={scrollRef}
+          className="overflow-x-auto pb-1 [-webkit-overflow-scrolling:touch]"
+        >
           <div className="inline-block min-w-max">
             {/* Month Labels */}
             <div className="mb-1.5 ml-7 flex h-3.5 text-[10px] text-text-tertiary">
@@ -284,7 +299,7 @@ export default function ContributionHeatmap({
               left: hovered.left,
               top: Math.max(0, hovered.top - 8),
             }}
-            className="pointer-events-none absolute z-30 w-64 -translate-x-1/2 -translate-y-full rounded-sm border border-border-strong bg-surface-0 px-3 py-2 shadow-md"
+            className="pointer-events-none absolute z-30 w-[220px] max-w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-full rounded-sm border border-border-strong bg-surface-0 px-3 py-2 shadow-md sm:w-64"
           >
             <div className="font-mono text-[10px] font-semibold text-text-primary">
               {formatReadableDate(hovered.cell.date)}

@@ -24,16 +24,24 @@ body {
   color: var(--text);
   font-family: var(--font-sans);
   min-height: 100vh;
-  overflow-x: hidden;
+  overflow-x: clip;
   -webkit-font-smoothing: antialiased;
 }
 
 /* Cairn Markdown & Wikilink styles */
 .prose-cairn {
   font-family: var(--font-serif);
-  font-size: 1.125rem;
-  line-height: 1.8;
+  font-size: 1rem;
+  line-height: 1.75;
   color: var(--text-secondary);
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 640px) {
+  .prose-cairn {
+    font-size: 1.125rem;
+    line-height: 1.8;
+  }
 }
 
 .prose-cairn a {
@@ -142,11 +150,15 @@ body {
 }
 
 .prose-cairn table {
+  display: block;
   width: 100%;
+  max-width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border-collapse: collapse;
   margin: 1.25rem 0;
   font-family: var(--font-sans);
-  font-size: 0.925rem;
+  font-size: 0.9rem;
 }
 
 .prose-cairn th,

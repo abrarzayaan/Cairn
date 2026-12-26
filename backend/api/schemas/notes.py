@@ -178,15 +178,6 @@ class ReadingPathOut(BaseModel):
     redirected: bool = False
 
 
-class NoteDetailResponse(BaseModel):
-    note: NoteOut
-    redirected: bool = False
-    direct_prereqs: list[PathNodeOut] = []
-    chapters: list[ChapterRefOut] = []
-    prev_chapter: ChapterRefOut | None = None
-    next_chapter: ChapterRefOut | None = None
-
-
 class BacklinkItem(BaseModel):
     id: int
     title: str
@@ -194,6 +185,16 @@ class BacklinkItem(BaseModel):
     author_username: str
     link_type: str
     summary: str = ""
+
+
+class NoteDetailResponse(BaseModel):
+    note: NoteOut
+    redirected: bool = False
+    direct_prereqs: list[PathNodeOut] = []
+    chapters: list[ChapterRefOut] = []
+    prev_chapter: ChapterRefOut | None = None
+    next_chapter: ChapterRefOut | None = None
+    backlinks: list[BacklinkItem] = []
 
 
 class NotePreviewOut(BaseModel):

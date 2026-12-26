@@ -315,9 +315,10 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
   }, [dirty]);
 
-  // Debounced live links extraction + live split preview
+  // Debounced live links extraction + live split preview (skip when neither preview nor inspector is visible)
   useEffect(() => {
     if (loading || authError) return;
+    if (viewMode === "write" && !showInspector) return;
     if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
 
     renderTimerRef.current = setTimeout(async () => {
@@ -330,12 +331,12 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
       } catch {
         // Ignore rate-limit or transient preview errors during typing
       }
-    }, 400);
+    }, 450);
 
     return () => {
       if (renderTimerRef.current) clearTimeout(renderTimerRef.current);
     };
-  }, [contentMd, loading, authError, viewMode]);
+  }, [contentMd, loading, authError, viewMode, showInspector]);
 
   const handleCreateCategory = async () => {
     if (!newCatName.trim() || catBusy) return;
@@ -445,6 +446,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
 
           if (andView) {
             router.push(`/u/${saved.author_username}/${saved.slug}`);
+            router.refresh();
             return;
           }
           window.history.replaceState(
@@ -484,6 +486,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
 
           if (andView) {
             router.push(`/u/${saved.author_username}/${saved.slug}`);
+            router.refresh();
             return;
           }
           if (slug && saved.slug !== slug) {
@@ -610,6 +613,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
       await deleteNote(noteId);
       setDirty(false);
       router.push(ownerUsername ? `/u/${ownerUsername}` : "/");
+      router.refresh();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to delete note.");
     }
@@ -1030,7 +1034,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             )}
 
             {viewMode !== "write" && (
-              <div className="min-h-[520px] min-w-0 overflow-y-auto px-6 py-5">
+              <div className="min-h-[340px] min-w-0 overflow-y-auto px-4 py-4 sm:min-h-[520px] sm:px-6 sm:py-5">
                 <p className="mb-3 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
                   Live Preview
                 </p>

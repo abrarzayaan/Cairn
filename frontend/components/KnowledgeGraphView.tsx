@@ -563,7 +563,7 @@ export default function KnowledgeGraphView({
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_290px]">
         <Card variant="flat" className="relative overflow-hidden bg-surface-1">
           {visibleNodes.length === 0 ? (
-            <div className="flex h-[580px] flex-col items-center justify-center gap-2 p-8 text-center">
+            <div className="flex h-[380px] flex-col items-center justify-center gap-2 p-8 text-center sm:h-[480px] lg:h-[580px]">
               <p className="text-sm font-medium text-text-primary">
                 No notes match the current filter.
               </p>
@@ -585,7 +585,7 @@ export default function KnowledgeGraphView({
             />
           ) : (
             <svg
-              className="h-[580px] w-full cursor-grab select-none active:cursor-grabbing"
+              className="h-[380px] w-full cursor-grab select-none active:cursor-grabbing sm:h-[480px] lg:h-[580px]"
               onPointerDown={handlePointerDown2D}
               onPointerMove={handlePointerMove2D}
               onPointerUp={handlePointerUp2D}

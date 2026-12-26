@@ -31,16 +31,50 @@ const SIZE_CONFIG: Record<
 };
 
 const avatarRequestCache = new Map<string, Promise<AsciiAvatarData | null>>();
+const AVATAR_SESSION_TTL_MS = 60 * 60 * 1000; // 1 hour client sessionStorage cache (public art only)
+
+function readSessionAvatar(key: string): AsciiAvatarData | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = sessionStorage.getItem(`cairn-ascii:${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { ts: number; data: AsciiAvatarData };
+    if (Date.now() - parsed.ts > AVATAR_SESSION_TTL_MS) {
+      sessionStorage.removeItem(`cairn-ascii:${key}`);
+      return null;
+    }
+    return parsed.data;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionAvatar(key: string, data: AsciiAvatarData): void {
+  if (typeof window === "undefined") return;
+  try {
+    sessionStorage.setItem(
+      `cairn-ascii:${key}`,
+      JSON.stringify({ ts: Date.now(), data }),
+    );
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 function getCachedAsciiAvatar(
   username: string
 ): Promise<AsciiAvatarData | null> {
   const key = username.toLowerCase();
+  const stored = readSessionAvatar(key);
+  if (stored?.available) return Promise.resolve(stored);
+
   const existing = avatarRequestCache.get(key);
   if (existing) return existing;
   const req = fetchAsciiAvatar(username).then((data) => {
     if (!data) {
       avatarRequestCache.delete(key);
+    } else if (data.available) {
+      writeSessionAvatar(key, data);
     }
     return data;
   });

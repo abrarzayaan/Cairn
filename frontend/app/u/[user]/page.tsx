@@ -7,6 +7,7 @@ import { UserProfile } from "@/lib/api";
 
 interface ProfilePageProps {
   params: Promise<{ user: string }>;
+  searchParams: Promise<{ category?: string }>;
 }
 
 const getProfileData = cache(async (user: string, cookieHeader: string) => {
@@ -14,14 +15,22 @@ const getProfileData = cache(async (user: string, cookieHeader: string) => {
     process.env.BACKEND_INTERNAL_URL ||
     process.env.BACKEND_URL ||
     "http://127.0.0.1:8000";
-  const res = await fetch(
-    `${backendUrl}/api/v1/users/${encodeURIComponent(user)}/profile`,
-    {
-      headers: cookieHeader ? { Cookie: cookieHeader } : {},
-      cache: "no-store",
-    },
-  );
-  return { status: res.status, ok: res.ok, data: res.ok ? ((await res.json()) as UserProfile) : null };
+  try {
+    const res = await fetch(
+      `${backendUrl}/api/v1/users/${encodeURIComponent(user)}/profile`,
+      {
+        headers: cookieHeader ? { Cookie: cookieHeader } : {},
+        cache: "no-store",
+      },
+    );
+    return {
+      status: res.status,
+      ok: res.ok,
+      data: res.ok ? ((await res.json()) as UserProfile) : null,
+    };
+  } catch {
+    return { status: 503, ok: false, data: null };
+  }
 });
 
 export async function generateMetadata({
@@ -63,17 +72,34 @@ export async function generateMetadata({
   }
 }
 
-export default async function UserProfilePage({ params }: ProfilePageProps) {
+export default async function UserProfilePage({
+  params,
+  searchParams,
+}: ProfilePageProps) {
   const { user } = await params;
+  const resolvedSearch = await searchParams;
+  const initialCategory =
+    typeof resolvedSearch?.category === "string" && resolvedSearch.category.trim()
+      ? resolvedSearch.category.trim()
+      : "all";
   const cookieStore = await cookies();
   const { status, ok, data: profile } = await getProfileData(user, cookieStore.toString());
 
-  if (status === 404 || !profile) {
+  if (status === 404 || (!ok && status !== 503 && !profile)) {
     notFound();
   }
-  if (!ok) {
-    throw new Error(`Failed to load profile: ${status}`);
+  if (!ok || !profile) {
+    throw new Error(
+      status === 503
+        ? "Backend server is unreachable on http://127.0.0.1:8000."
+        : `Failed to load profile: ${status}`,
+    );
   }
 
-  return <ProfileViewClient initialProfile={profile} />;
+  return (
+    <ProfileViewClient
+      initialProfile={profile}
+      initialCategory={initialCategory}
+    />
+  );
 }

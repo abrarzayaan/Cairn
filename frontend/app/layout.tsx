@@ -1,5 +1,4 @@
 import type { Metadata } from "next";
-import { cookies } from "next/headers";
 import {
   Inter,
   JetBrains_Mono,
@@ -35,6 +34,7 @@ const notoBengali = Noto_Sans_Bengali({
   weight: ["400", "500", "600"],
   variable: "--font-bengali",
   display: "swap",
+  preload: false,
 });
 
 const siteUrl = (
@@ -58,20 +58,15 @@ export const metadata: Metadata = {
   },
 };
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  const cookieStore = await cookies();
-  const themeCookie = cookieStore.get("theme")?.value;
-  const themeAttr =
-    themeCookie === "dark" || themeCookie === "light" ? themeCookie : undefined;
-
   return (
     <html
       lang="en"
-      data-theme={themeAttr}
+      suppressHydrationWarning
       className={`${inter.variable} ${lora.variable} ${jetbrainsMono.variable} ${notoBengali.variable}`}
     >
       <body className="min-h-screen bg-surface-0 font-sans text-text-primary antialiased">
@@ -81,7 +76,7 @@ export default async function RootLayout({
         >
           Skip to content
         </a>
-        <AppShell initialTheme={themeAttr}>{children}</AppShell>
+        <AppShell>{children}</AppShell>
       </body>
     </html>
   );

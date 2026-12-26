@@ -39,12 +39,18 @@ function formatShortDate(iso: string): string {
 
 export default function ProfileViewClient({
   initialProfile,
+  initialCategory = "all",
 }: {
   initialProfile: UserProfile;
+  initialCategory?: string;
 }) {
   const router = useRouter();
   const [books, setBooks] = useState<BookSummary[]>(initialProfile.books || []);
-  const [selectedCat, setSelectedCat] = useState<string>("all");
+  const [selectedCat, setSelectedCat] = useState<string>(initialCategory);
+
+  useEffect(() => {
+    setSelectedCat(initialCategory);
+  }, [initialCategory]);
   const [allCategories, setAllCategories] = useState<Category[]>(
     initialProfile.categories || [],
   );
@@ -114,11 +120,16 @@ export default function ProfileViewClient({
   return (
     <div className="mx-auto max-w-6xl space-y-8">
       {/* PROFILE HEADER */}
-      <Card variant="ghost" className="p-6">
-        <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-start">
-          <div className="flex items-start gap-4">
-            <AsciiAvatar username={initialProfile.username} />
-            <div>
+      <Card variant="ghost" className="p-4 sm:p-6">
+        <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-start sm:gap-5">
+          <div className="flex items-start gap-3.5 sm:gap-4">
+            <div className="sm:hidden">
+              <AsciiAvatar username={initialProfile.username} size="md" />
+            </div>
+            <div className="hidden sm:block">
+              <AsciiAvatar username={initialProfile.username} size="lg" />
+            </div>
+            <div className="min-w-0 flex-1">
               <div className="flex flex-wrap items-center gap-2.5">
                 <h1 className="text-xl font-semibold tracking-tight text-text-primary">
                   @{initialProfile.username}
@@ -253,12 +264,12 @@ export default function ProfileViewClient({
               </div>
             )}
 
-            <ul className="space-y-0.5">
-              <li>
+            <ul className="flex gap-1.5 overflow-x-auto pb-1 lg:block lg:space-y-0.5 lg:overflow-visible lg:pb-0">
+              <li className="shrink-0">
                 <button
                   type="button"
                   onClick={() => setSelectedCat("all")}
-                  className="relative flex w-full items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors"
+                  className="relative flex w-auto items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors lg:w-full"
                 >
                   {selectedCat === "all" && (
                     <motion.span
@@ -288,12 +299,12 @@ export default function ProfileViewClient({
                 return (
                   <li
                     key={cat.id}
-                    className="group relative flex items-center justify-between"
+                    className="group relative flex shrink-0 items-center justify-between"
                   >
                     <button
                       type="button"
                       onClick={() => setSelectedCat(cat.slug)}
-                      className="relative flex min-w-0 flex-1 items-center justify-between rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors"
+                      className="relative flex min-w-0 flex-1 items-center justify-between gap-2 rounded-sm px-2.5 py-1.5 text-left text-sm transition-colors"
                     >
                       {isActive && (
                         <motion.span

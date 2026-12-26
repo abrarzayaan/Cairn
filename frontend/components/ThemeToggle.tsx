@@ -14,6 +14,13 @@ export default function ThemeToggle({
   );
 
   useEffect(() => {
+    const cookieMatch = document.cookie.match(/(?:^|; )theme=(dark|light)/);
+    const saved = cookieMatch?.[1] as ThemeMode | undefined;
+    if (saved) {
+      document.documentElement.setAttribute("data-theme", saved);
+      setTheme(saved);
+      return;
+    }
     const current = document.documentElement.getAttribute("data-theme");
     if (current === "dark" || current === "light") {
       setTheme(current);

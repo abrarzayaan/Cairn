@@ -1,5 +1,6 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { Suspense, useCallback, useEffect, useState } from "react";
 import {
   Category,
@@ -10,9 +11,13 @@ import {
 } from "@/lib/api";
 import Navbar from "@/components/Navbar";
 import NavigationProgress from "@/components/NavigationProgress";
-import QuickCaptureModal from "@/components/QuickCaptureModal";
 import Sidebar from "@/components/Sidebar";
 import { TooltipProvider } from "@/components/ui/Tooltip";
+
+const QuickCaptureModal = dynamic(
+  () => import("@/components/QuickCaptureModal"),
+  { ssr: false },
+);
 
 const SIDEBAR_STORAGE_KEY = "cairn-sidebar-collapsed";
 
@@ -32,7 +37,9 @@ export default function AppShell({
   const [mobileOpen, setMobileOpen] = useState(false);
 
   const refreshReviewCount = useCallback(() => {
-    fetchReviewSummary().then((summary) => setDueReviewCount(summary.due_count));
+    fetchReviewSummary(true).then((summary) =>
+      setDueReviewCount(summary.due_count),
+    );
   }, []);
 
   useEffect(() => {
@@ -118,7 +125,10 @@ export default function AppShell({
           />
 
           <div className="flex min-w-0 flex-1 flex-col">
-            <main id="main-content" className="flex-1 px-4 py-6 sm:px-8 sm:py-8">
+            <main
+              id="main-content"
+              className="flex-1 px-3 py-4 sm:px-6 sm:py-6 lg:px-8 lg:py-8"
+            >
               {children}
             </main>
 
@@ -139,7 +149,7 @@ export default function AppShell({
           </div>
         </div>
       </div>
-      {user && (
+      {user && quickCaptureOpen && (
         <QuickCaptureModal
           open={quickCaptureOpen}
           onOpenChange={setQuickCaptureOpen}

@@ -18,7 +18,10 @@ interface TagNoteHit {
 export default async function TagPage({ params }: TagPageProps) {
   const { tag } = await params;
   const decodedTag = decodeURIComponent(tag);
-  const backendUrl = process.env.BACKEND_URL || "http://localhost:8000";
+  const backendUrl =
+    process.env.BACKEND_INTERNAL_URL ||
+    process.env.BACKEND_URL ||
+    "http://127.0.0.1:8000";
   const cookieStore = await cookies();
   const cookieHeader = cookieStore.toString();
 
