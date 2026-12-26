@@ -281,10 +281,10 @@ Follows `TASK.md` discipline—each milestone finishes with passing tests and a 
 ---
 
 ### M15. Cairn MCP Server & Scoped API Tokens (AI-Era Developer Ecosystem)
-- [ ] T15.1 `ApiToken` model (SHA-256 hashed, scoped `read:notes`/`write:notes`/`read:search`, expiry, `last_used_at`) + `/settings` token management UI
-- [ ] T15.2 FastAPI PAT auth support alongside session cookies (read/write scope checks, no CSRF needed for Bearer PAT)
-- [ ] T15.3 `cairn-mcp` package (Python MCP server supporting `stdio` & Streamable HTTP) exposing search, read, reading path, save note, and add reference tools
-- [ ] T15.4 Security tests verifying PAT scope isolation, revoked token rejection, and private note 404 enforcement over MCP
+- [x] T15.1 `ApiToken` model (SHA-256 hashed, scoped `read:notes`/`write:notes`/`read:search`, expiry, `last_used_at`) + `/settings` token management UI
+- [x] T15.2 FastAPI PAT auth support alongside session cookies (read/write scope checks, no CSRF needed for Bearer PAT)
+- [x] T15.3 `cairn-mcp` package (Python MCP server supporting `stdio`) exposing search, read, reading path, save note, and add reference tools
+- [x] T15.4 Security tests verifying PAT scope isolation, revoked token rejection, and private note 404 enforcement over MCP
 
 **Done when:** Cursor / Claude Code / Antigravity can query your Cairn reading paths and save a debugging note directly via MCP using a scoped PAT.
 

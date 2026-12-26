@@ -53,3 +53,31 @@ class User(AbstractBaseUser, PermissionsMixin):
 
     def __str__(self):
         return self.username
+
+
+class ApiToken(models.Model):
+    """Scoped personal access token (SHA-256 hashed; raw token is shown only once at creation)."""
+
+    user = models.ForeignKey(
+        User,
+        on_delete=models.CASCADE,
+        related_name="api_tokens",
+    )
+    name = models.CharField(max_length=80)
+    token_prefix = models.CharField(max_length=16)
+    token_hash = models.CharField(max_length=64, unique=True)
+    scopes = models.JSONField(default=list)
+    expires_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+    last_used_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = "api_tokens"
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(fields=["user", "revoked_at"], name="api_tokens_user_revoked_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.name} ({self.token_prefix}...) [@{self.user.username}]"

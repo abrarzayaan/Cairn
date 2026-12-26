@@ -2,7 +2,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import Q
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
-from api.deps import get_current_user, require_user, verify_csrf
+from api.deps import check_pat_scope, get_current_user, require_user, verify_csrf
 from api.rate_limit import render_rate_limiter, write_rate_limiter
 from api.routers.books import serialize_book_summary, serialize_chapter_ref
 from api.schemas.notes import (
@@ -136,12 +136,14 @@ def suggest_links_endpoint(
 
 @router.get("/mine", response_model=list[NoteListItem])
 def list_my_notes(
+    request: Request,
     response: Response,
     limit: int = Query(default=100, ge=1, le=100),
     cursor: str | None = Query(default=None),
     user: User = Depends(require_user),
 ):
     """List notes authored by current user (deferred body + optional cursor pagination)."""
+    check_pat_scope(request, "read:notes")
     try:
         decoded = decode_cursor(cursor)
     except ValidationError as exc:
@@ -188,10 +190,12 @@ def list_my_notes(
 @router.post("", response_model=NoteOut, status_code=status.HTTP_201_CREATED)
 def post_note(
     data: NoteCreateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Create a new note."""
+    check_pat_scope(request, "write:notes")
     write_rate_limiter.check(f"write:{user.id}")
     try:
         note = create_note(
@@ -223,6 +227,7 @@ def get_note_by_slug(
     viewer: User | None = Depends(get_current_user),
 ):
     """Retrieve a visible note by username and slug. Returns 404 for private/missing."""
+    check_pat_scope(request, "read:notes")
     note, redirected = get_visible_note(viewer, username, slug)
     if not note:
         raise HTTPException(
@@ -231,7 +236,12 @@ def get_note_by_slug(
         )
 
     is_owner = viewer is not None and viewer.id == note.author_id
-    if viewer is None and not redirected and note.visibility == "public" and note.moderation == "ok":
+    if (
+        viewer is None
+        and not redirected
+        and note.visibility == "public"
+        and note.moderation == "ok"
+    ):
         etag = f'W/"note-{note.id}-v{note.version}-{note.book_id or 0}"'
         if request.headers.get("if-none-match") == etag:
             return Response(
@@ -378,8 +388,13 @@ def get_note_preview(
 
 
 @router.get("/{note_id}", response_model=NoteOut)
-def get_note_for_edit(note_id: int, user: User = Depends(require_user)):
+def get_note_for_edit(
+    note_id: int,
+    request: Request,
+    user: User = Depends(require_user),
+):
     """Retrieve own note by ID for editing. Returns 404 if not found or not owner."""
+    check_pat_scope(request, "read:notes")
     try:
         note = (
             Note.objects.filter(id=note_id, author=user)
@@ -399,10 +414,12 @@ def get_note_for_edit(note_id: int, user: User = Depends(require_user)):
 def patch_note(
     note_id: int,
     data: NoteUpdateIn,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Update note fields. Only owner can update."""
+    check_pat_scope(request, "write:notes")
     write_rate_limiter.check(f"write:{user.id}")
     try:
         note = update_note(
@@ -457,9 +474,9 @@ def list_note_revisions(note_id: int, user: User = Depends(require_user)):
 def get_note_revision(note_id: int, revision_id: int, user: User = Depends(require_user)):
     """Retrieve a single revision's content for an owned note."""
     try:
-        revision = (
-            NoteRevision.objects.filter(id=revision_id, note_id=note_id, note__author=user).get()
-        )
+        revision = NoteRevision.objects.filter(
+            id=revision_id, note_id=note_id, note__author=user
+        ).get()
     except NoteRevision.DoesNotExist:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -475,10 +492,12 @@ def get_note_revision(note_id: int, revision_id: int, user: User = Depends(requi
 @router.delete("/{note_id}")
 def remove_note(
     note_id: int,
+    request: Request,
     user: User = Depends(require_user),
     _csrf: None = Depends(verify_csrf),
 ):
     """Permanently delete note. Only owner can delete."""
+    check_pat_scope(request, "write:notes")
     write_rate_limiter.check(f"write:{user.id}")
     try:
         delete_note(author=user, note_id=note_id)

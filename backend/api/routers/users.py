@@ -5,13 +5,28 @@ from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
 from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
-from api.deps import _get_session_store, get_current_user, require_user, verify_csrf
+from api.deps import (
+    _get_session_store,
+    get_current_user,
+    require_session_only,
+    require_user,
+    verify_csrf,
+)
 from api.rate_limit import avatar_rate_limiter, get_client_ip, write_rate_limiter
 from api.schemas.notes import BookSummaryOut, CategoryOut
-from api.schemas.users import AuthStatus, DeleteAccountIn, UpdateBioIn, UserOut
+from api.schemas.users import (
+    ApiTokenCreatedOut,
+    ApiTokenCreateIn,
+    ApiTokenOut,
+    AuthStatus,
+    DeleteAccountIn,
+    UpdateBioIn,
+    UserOut,
+)
 from apps.accounts.ascii_avatar import get_github_ascii_avatar
-from apps.accounts.models import User
+from apps.accounts.models import ApiToken, User
 from apps.accounts.services import delete_user_account, export_user_notes_zip, update_user_bio
+from apps.accounts.tokens import create_api_token, revoke_api_token
 from apps.core.worker import create_export_job, get_export_job_blob, get_export_job_meta
 from apps.moderation.services import invalidate_user_sessions
 from apps.search.services import get_user_profile
@@ -201,14 +216,98 @@ def download_export_job(job_id: str, user: User = Depends(require_user)):
     )
 
 
-@router.post("/auth/delete-account", dependencies=[Depends(verify_csrf)])
+@router.get("/auth/tokens", response_model=list[ApiTokenOut])
+def list_tokens(
+    request: Request,
+    user: User = Depends(require_user),
+):
+    """List the current user's API tokens (never returns raw token or hash)."""
+    require_session_only(request)
+    tokens = ApiToken.objects.filter(user=user).order_by("-created_at", "-id")
+    return [
+        ApiTokenOut(
+            id=t.id,
+            name=t.name,
+            token_prefix=t.token_prefix,
+            scopes=list(t.scopes or []),
+            expires_at=t.expires_at,
+            revoked_at=t.revoked_at,
+            last_used_at=t.last_used_at,
+            created_at=t.created_at,
+        )
+        for t in tokens
+    ]
+
+
+@router.post("/auth/tokens", response_model=ApiTokenCreatedOut, status_code=status.HTTP_201_CREATED)
+def create_token_endpoint(
+    data: ApiTokenCreateIn,
+    request: Request,
+    user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
+):
+    """Create a scoped personal access token (browser session + CSRF only)."""
+    require_session_only(request)
+    write_rate_limiter.check(f"token:{user.id}")
+    try:
+        token_obj, raw_token = create_api_token(
+            user,
+            name=data.name,
+            scopes=data.scopes,
+            expires_in_days=data.expires_in_days,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={
+                "error": {
+                    "code": "validation_error",
+                    "message": exc.messages[0] if exc.messages else str(exc),
+                }
+            },
+        ) from None
+
+    return ApiTokenCreatedOut(
+        id=token_obj.id,
+        name=token_obj.name,
+        token_prefix=token_obj.token_prefix,
+        scopes=list(token_obj.scopes or []),
+        expires_at=token_obj.expires_at,
+        revoked_at=token_obj.revoked_at,
+        last_used_at=token_obj.last_used_at,
+        created_at=token_obj.created_at,
+        token=raw_token,
+    )
+
+
+@router.delete("/auth/tokens/{token_id}")
+def revoke_token_endpoint(
+    token_id: int,
+    request: Request,
+    user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
+):
+    """Revoke an owned API token immediately (browser session + CSRF only)."""
+    require_session_only(request)
+    if not revoke_api_token(user, token_id):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "Token not found"}},
+        )
+    return {"ok": True}
+
+
+@router.post("/auth/delete-account")
 def delete_account(
     data: DeleteAccountIn,
+    request: Request,
     response: Response,
     user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
     sessionid: str | None = Cookie(None),
 ):
     """Permanently delete the authenticated user's account after username confirmation."""
+    require_session_only(request)
     try:
         delete_user_account(user, data.confirm_username)
     except ValidationError as exc:

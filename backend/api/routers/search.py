@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
-from api.deps import get_current_user
+from api.deps import check_pat_scope, get_current_user
 from api.rate_limit import get_client_ip, search_rate_limiter
 from api.schemas.notes import BookSummaryOut, CategoryOut
 from apps.accounts.models import User
@@ -113,6 +113,7 @@ def search_endpoint(
     viewer: User | None = Depends(get_current_user),
 ):
     """Search visible notes, books, categories, and developer profiles."""
+    check_pat_scope(request, "read:search")
     client_ip = get_client_ip(request)
     rate_key = f"search:user:{viewer.id}" if viewer else f"search:ip:{client_ip}"
     search_rate_limiter.check(rate_key)
@@ -135,4 +136,3 @@ def search_endpoint(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail={"error": {"code": "invalid_cursor", "message": str(exc)}},
         ) from None
-

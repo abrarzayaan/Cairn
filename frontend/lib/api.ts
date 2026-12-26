@@ -768,4 +768,65 @@ export async function suggestLinksForDraft(payload: {
   return await res.json();
 }
 
+export type TokenScope = "read:notes" | "read:search" | "write:notes";
+
+export interface ApiTokenItem {
+  id: number;
+  name: string;
+  token_prefix: string;
+  scopes: TokenScope[];
+  expires_at: string | null;
+  revoked_at: string | null;
+  last_used_at: string | null;
+  created_at: string;
+}
+
+export interface ApiTokenCreated extends ApiTokenItem {
+  token: string;
+}
+
+export async function fetchApiTokens(): Promise<ApiTokenItem[]> {
+  const res = await fetch("/api/v1/auth/tokens", {
+    cache: "no-store",
+    credentials: "include",
+  });
+  if (!res.ok) return [];
+  return await res.json();
+}
+
+export async function createApiToken(payload: {
+  name: string;
+  scopes: TokenScope[];
+  expires_in_days?: number | null;
+}): Promise<ApiTokenCreated> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch("/api/v1/auth/tokens", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not create token"));
+  }
+  return await res.json();
+}
+
+export async function revokeApiToken(tokenId: number): Promise<void> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch(`/api/v1/auth/tokens/${tokenId}`, {
+    method: "DELETE",
+    headers: {
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+  });
+  if (!res.ok) {
+    throw new Error(await extractErrorMessage(res, "Could not revoke token"));
+  }
+}
+
 

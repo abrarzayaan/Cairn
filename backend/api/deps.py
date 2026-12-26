@@ -11,6 +11,7 @@ from django.middleware.csrf import (
 from fastapi import Cookie, Depends, HTTPException, Request, status
 
 from apps.accounts.models import User
+from apps.accounts.tokens import verify_api_token
 
 
 def _get_session_store(session_key: str):
@@ -19,8 +20,25 @@ def _get_session_store(session_key: str):
     return store_cls(session_key=session_key)
 
 
-def get_current_user(sessionid: str | None = Cookie(None)) -> User | None:
-    """Dependency that extracts the authenticated User from the Django sessionid cookie."""
+def get_current_user(request: Request, sessionid: str | None = Cookie(None)) -> User | None:
+    """Extract authenticated User from Bearer PAT (`crn_...`) or Django sessionid cookie."""
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.lower().startswith("bearer "):
+        raw_token = auth_header[7:].strip()
+        token_obj = verify_api_token(raw_token)
+        if not token_obj:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail={
+                    "error": {"code": "invalid_token", "message": "Invalid or expired API token"}
+                },
+            )
+        request.state.api_token = token_obj
+        request.state.auth_via_pat = True
+        return token_obj.user
+
+    request.state.api_token = None
+    request.state.auth_via_pat = False
     if not sessionid:
         return None
     session = _get_session_store(sessionid)
@@ -37,7 +55,7 @@ def get_current_user(sessionid: str | None = Cookie(None)) -> User | None:
 
 
 def require_user(current_user: User | None = Depends(get_current_user)) -> User:
-    """Dependency that requires an authenticated user."""
+    """Dependency that requires an authenticated user (session or PAT)."""
     if not current_user:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -46,8 +64,41 @@ def require_user(current_user: User | None = Depends(get_current_user)) -> User:
     return current_user
 
 
+def check_pat_scope(request: Request, required_scope: str) -> None:
+    """Enforce PAT scope when request is authenticated via Bearer token (cookies have full access)."""
+    if getattr(request.state, "auth_via_pat", False):
+        token_obj = getattr(request.state, "api_token", None)
+        scopes = (token_obj.scopes or []) if token_obj else []
+        if required_scope not in scopes:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail={
+                    "error": {
+                        "code": "insufficient_scope",
+                        "message": f"Token requires '{required_scope}' scope.",
+                    }
+                },
+            )
+
+
+def require_session_only(request: Request) -> None:
+    """Forbid sensitive account/token-management endpoints from being called via PAT."""
+    if getattr(request.state, "auth_via_pat", False):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail={
+                "error": {
+                    "code": "session_required",
+                    "message": "This action requires a browser session.",
+                }
+            },
+        )
+
+
 def verify_csrf(request: Request, csrftoken: str | None = Cookie(None)):
-    """Verifies X-CSRFToken header against Django's csrftoken cookie on mutating requests."""
+    """Verify X-CSRFToken against Django's csrftoken cookie (skipped for verified Bearer PATs)."""
+    if getattr(request.state, "auth_via_pat", False) and getattr(request.state, "api_token", None):
+        return
     header_token = request.headers.get("x-csrftoken") or request.headers.get("X-CSRFToken")
     if not header_token or not csrftoken:
         raise HTTPException(

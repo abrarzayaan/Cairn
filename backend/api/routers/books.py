@@ -1,8 +1,8 @@
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
-from api.deps import get_current_user, require_user, verify_csrf
+from api.deps import check_pat_scope, get_current_user, require_user, verify_csrf
 from api.schemas.notes import (
     BookCreateIn,
     BookDetailOut,
@@ -61,9 +61,7 @@ def serialize_book_summary(
         if annotated is not None:
             chapter_count = annotated
         elif viewer is not None and getattr(viewer, "id", None) == book.author_id:
-            chapter_count = (
-                Note.objects.filter(visible_notes_q(viewer)).filter(book=book).count()
-            )
+            chapter_count = Note.objects.filter(visible_notes_q(viewer)).filter(book=book).count()
         else:
             chapter_count = book.chapter_count
 
@@ -192,18 +190,16 @@ def delete_category_endpoint(
 
 
 @router.get("/books/mine", response_model=list[BookSummaryOut])
-def list_my_books(user: User = Depends(require_user)):
+def list_my_books(request: Request, user: User = Depends(require_user)):
     """List all books authored by the current user."""
+    check_pat_scope(request, "read:notes")
     books = (
         Book.objects.filter(author=user)
         .select_related("author", "category")
         .annotate(_chapter_count=Count("notes", distinct=True))
         .order_by("-updated_at")
     )
-    return [
-        serialize_book_summary(b, viewer=user, include_moderation_note=True)
-        for b in books
-    ]
+    return [serialize_book_summary(b, viewer=user, include_moderation_note=True) for b in books]
 
 
 @router.get("/books", response_model=list[BookSummaryOut])
@@ -236,9 +232,7 @@ def list_books(
     )
     if decoded is not None:
         c_dt, c_id = decoded
-        annotated_qs = annotated_qs.filter(
-            Q(updated_at__lt=c_dt) | Q(updated_at=c_dt, id__lt=c_id)
-        )
+        annotated_qs = annotated_qs.filter(Q(updated_at__lt=c_dt) | Q(updated_at=c_dt, id__lt=c_id))
         fetched = list(annotated_qs.order_by("-updated_at", "-id")[: limit + 1])
     else:
         fetched = list(annotated_qs.order_by("-updated_at", "-id")[offset : offset + limit + 1])
@@ -393,4 +387,3 @@ def reorder_chapters(
             detail={"error": {"code": "validation_error", "message": str(exc)}},
         ) from exc
     return [serialize_chapter_ref(c) for c in chapters]
-
