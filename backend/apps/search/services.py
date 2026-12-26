@@ -8,6 +8,7 @@ from django.db import connection
 from django.db.models import Count, F, Q
 
 from apps.accounts.models import User
+from apps.core.metrics import metrics
 from apps.notes.models import Book, Note, NoteLink, Tag
 from apps.notes.services.books import list_categories_with_counts
 from apps.notes.services.cache import (
@@ -24,6 +25,7 @@ from apps.notes.services.notes import (
     visible_books_q,
     visible_notes_q,
 )
+from config.db_router import using_replica
 
 
 def _visible_chapter_q(viewer) -> Q:
@@ -558,30 +560,33 @@ def get_home_feed(viewer) -> dict:
         try:
             cached = cache.get(HOME_FEED_CACHE_KEY)
             if cached is not None:
+                metrics.record_cache("home_feed", hit=True)
                 return cached
         except Exception:
             pass
+        metrics.record_cache("home_feed", hit=False)
 
-    public_qs = (
-        Note.objects.filter(published_notes_q())
-        .select_related("author", "book", "book__category")
-        .prefetch_related("tags")
-        .defer("content_html")
-        .order_by("-updated_at", "-id")
-    )
-    public_items = list(public_qs[:12])
-    public_hidden = _batch_hidden_wikilink_refs(public_items, viewer)
-    recent_public = [
-        _serialize_workspace_note(n, hidden_map=public_hidden) for n in public_items
-    ]
+    with using_replica():
+        public_qs = (
+            Note.objects.filter(published_notes_q())
+            .select_related("author", "book", "book__category")
+            .prefetch_related("tags")
+            .defer("content_html")
+            .order_by("-updated_at", "-id")
+        )
+        public_items = list(public_qs[:12])
+        public_hidden = _batch_hidden_wikilink_refs(public_items, viewer)
+        recent_public = [
+            _serialize_workspace_note(n, hidden_map=public_hidden) for n in public_items
+        ]
 
-    public_books_qs = (
-        Book.objects.filter(published_books_q())
-        .select_related("author", "category")
-        .annotate(_chapter_count=Count("notes", filter=_published_chapter_q(), distinct=True))
-        .order_by("-updated_at", "-id")
-    )
-    recent_books = [_serialize_book_hit(b) for b in public_books_qs[:12]]
+        public_books_qs = (
+            Book.objects.filter(published_books_q())
+            .select_related("author", "category")
+            .annotate(_chapter_count=Count("notes", filter=_published_chapter_q(), distinct=True))
+            .order_by("-updated_at", "-id")
+        )
+        recent_books = [_serialize_book_hit(b) for b in public_books_qs[:12]]
 
     categories = list_categories_with_counts(viewer)
 
@@ -745,37 +750,40 @@ def get_sitemap_entries() -> dict:
     try:
         cached = cache.get(SITEMAP_CACHE_KEY)
         if cached is not None:
+            metrics.record_cache("sitemap", hit=True)
             return cached
     except Exception:
         pass
+    metrics.record_cache("sitemap", hit=False)
 
-    notes_qs = (
-        Note.objects.filter(published_notes_q())
-        .select_related("author")
-        .only("slug", "updated_at", "author__username")
-        .order_by("-updated_at", "-id")
-    )
-    books_qs = (
-        Book.objects.filter(published_books_q())
-        .select_related("author")
-        .only("slug", "updated_at", "author__username")
-        .order_by("-updated_at", "-id")
-    )
+    with using_replica():
+        notes_qs = (
+            Note.objects.filter(published_notes_q())
+            .select_related("author")
+            .only("slug", "updated_at", "author__username")
+            .order_by("-updated_at", "-id")
+        )
+        books_qs = (
+            Book.objects.filter(published_books_q())
+            .select_related("author")
+            .only("slug", "updated_at", "author__username")
+            .order_by("-updated_at", "-id")
+        )
 
-    notes = [
-        {
-            "path": f"/u/{n.author.username}/{n.slug}",
-            "updated_at": n.updated_at,
-        }
-        for n in notes_qs
-    ]
-    books = [
-        {
-            "path": f"/u/{b.author.username}/books/{b.slug}",
-            "updated_at": b.updated_at,
-        }
-        for b in books_qs
-    ]
+        notes = [
+            {
+                "path": f"/u/{n.author.username}/{n.slug}",
+                "updated_at": n.updated_at,
+            }
+            for n in notes_qs
+        ]
+        books = [
+            {
+                "path": f"/u/{b.author.username}/books/{b.slug}",
+                "updated_at": b.updated_at,
+            }
+            for b in books_qs
+        ]
     result = {"notes": notes, "books": books}
     try:
         cache.set(SITEMAP_CACHE_KEY, result, SITEMAP_CACHE_TTL)

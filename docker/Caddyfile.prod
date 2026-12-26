@@ -1,0 +1,27 @@
+{$DOMAIN:localhost} {
+    encode gzip zstd
+
+    header {
+        Strict-Transport-Security "max-age=63072000; includeSubDomains; preload"
+        X-Content-Type-Options "nosniff"
+        X-Frame-Options "DENY"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        Permissions-Policy "camera=(), microphone=(), geolocation=()"
+    }
+
+    # Block internal Prometheus metrics from public internet
+    handle /metrics {
+        respond "Not Found" 404
+    }
+
+    @backend {
+        path /api/* /accounts/* /static/* /admin-secret/*
+    }
+    handle @backend {
+        reverse_proxy web:8000
+    }
+
+    handle {
+        reverse_proxy frontend:3000
+    }
+}

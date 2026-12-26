@@ -18,7 +18,7 @@ from api.main import api_app  # noqa: E402
 async def application(scope, receive, send):
     if scope["type"] in ("http", "websocket"):
         path = scope.get("path", "")
-        if path.startswith("/api"):
+        if path.startswith("/api") or path == "/metrics":
             await api_app(scope, receive, send)
             return
 

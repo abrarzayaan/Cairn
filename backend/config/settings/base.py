@@ -158,6 +158,13 @@ def parse_db_url(url: str):
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://cairn:cairn@localhost:5432/cairn")
 DATABASES = {"default": parse_db_url(DATABASE_URL)}
 
+REPLICA_DATABASE_URL = os.environ.get("REPLICA_DATABASE_URL", "").strip()
+if REPLICA_DATABASE_URL:
+    DATABASES["replica"] = parse_db_url(REPLICA_DATABASE_URL)
+    DATABASE_ROUTERS = ["config.db_router.PrimaryReplicaRouter"]
+
+METRICS_TOKEN = os.environ.get("METRICS_TOKEN", "").strip()
+
 REDIS_URL = os.environ.get("REDIS_URL", "").strip()
 if os.environ.get("FORCE_REDIS_CACHE") == "1" or _is_redis_reachable(REDIS_URL):
     CACHES = {

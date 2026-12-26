@@ -1,0 +1,45 @@
+# Render Blueprint for Cairn Backend (Free Tier optimized)
+# Recommended companion free-tier services:
+# - Frontend (Next.js): Vercel Free Tier with BACKEND_INTERNAL_URL=https://<your-render-service>.onrender.com
+# - PostgreSQL 16 (no 30-day expiry, built-in PgBouncer, pg_trgm): Neon Free Tier
+# - Redis (optional): Upstash Free Tier (falls back cleanly to LocMemCache if omitted)
+
+services:
+  - type: web
+    name: cairn-api
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./docker/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/v1/health
+    autoDeploy: true
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings.prod
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: USE_PGBOUNCER
+        value: "1"
+      - key: RUN_MIGRATIONS
+        value: "1"
+      - key: SECRET_KEY
+        generateValue: true
+      - key: ADMIN_PATH
+        value: admin-secret/
+      - key: DATABASE_URL
+        sync: false
+      - key: REDIS_URL
+        sync: false
+      - key: ALLOWED_HOSTS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: GITHUB_CLIENT_ID
+        sync: false
+      - key: GITHUB_CLIENT_SECRET
+        sync: false
+      - key: ACCOUNT_DEFAULT_HTTP_PROTOCOL
+        value: https
+      - key: METRICS_TOKEN
+        generateValue: true

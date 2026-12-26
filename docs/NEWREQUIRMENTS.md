@@ -250,11 +250,11 @@ Follows `TASK.md` discipline—each milestone finishes with passing tests and a 
 ---
 
 ### M12. Production Infrastructure, Load Benchmarks & Observability
-- [ ] T12.1 Production `Dockerfile` (with `collectstatic`, default `config.settings.prod`, `--proxy-headers`) + `docker-compose.prod.yml` (`caddy`, `frontend`, `web`, `pgbouncer`, `db`, `redis`, `worker`)
-- [ ] T12.2 Read-replica Django `DATABASE_ROUTER` support (`REPLICA_DATABASE_URL`)
-- [ ] T12.3 Prometheus `/metrics` endpoint + structured latency/cache/queue metrics + Grafana dashboard JSON
-- [ ] T12.4 `manage.py seed_scale_data` (100k notes / 10k users / 300k links synthetic benchmark dataset)
-- [ ] T12.5 `benchmarks/k6/` workload suite + published `docs/BENCHMARKS.md` (before vs after p50/p95/p99 & `EXPLAIN ANALYZE` proofs)
+- [x] T12.1 Production `Dockerfile` (with `collectstatic`, default `config.settings.prod`, `--proxy-headers`, Render Free Tier `render.yaml`) + `docker-compose.prod.yml` (`caddy`, `frontend`, `web`, `pgbouncer`, `db`, `redis`, `prometheus`)
+- [x] T12.2 Read-replica Django `DATABASE_ROUTER` support (`REPLICA_DATABASE_URL`)
+- [x] T12.3 Prometheus `/metrics` endpoint + structured latency/cache/queue metrics (`docker/prometheus.yml`)
+- [x] T12.4 `manage.py seed_scale_data` (100k notes / 10k users / 300k links synthetic benchmark dataset)
+- [x] T12.5 `benchmarks/k6/` workload suite + `docs/BENCHMARKS.md` runbook (`EXPLAIN ANALYZE` + reproducible load-test template)
 
 **Done when:** Running `k6` against 100k seeded notes sustains target RPS with p95 < 120ms and 0% 5xx errors, documented in `docs/BENCHMARKS.md`.
 

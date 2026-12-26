@@ -1,3 +1,4 @@
+import hmac
 import json
 import logging
 import time
@@ -6,11 +7,12 @@ import uuid
 import anyio
 from django.conf import settings
 from django.db import close_old_connections, connection
-from fastapi import Depends, FastAPI, Request, status
+from fastapi import Depends, FastAPI, Request, Response, status
 from fastapi.responses import JSONResponse
 
 from api.rate_limit import get_client_ip, global_ip_rate_limiter
 from api.routers import books, notes, render, reports, search, users
+from apps.core.metrics import metrics
 
 logger = logging.getLogger("cairn.api")
 
@@ -54,6 +56,7 @@ async def security_and_logging_middleware(request: Request, call_next):
     try:
         await anyio.to_thread.run_sync(global_ip_rate_limiter.check, f"ip:{client_ip}")
     except Exception as exc:
+        metrics.record_rate_limited()
         status_code = getattr(exc, "status_code", status.HTTP_429_TOO_MANY_REQUESTS)
         detail = getattr(
             exc,
@@ -72,7 +75,10 @@ async def security_and_logging_middleware(request: Request, call_next):
     response.headers.setdefault("Cache-Control", "private, no-store")
     response.headers["X-Request-ID"] = request_id
 
-    duration_ms = round((time.monotonic() - start) * 1000, 2)
+    duration_s = time.monotonic() - start
+    duration_ms = round(duration_s * 1000, 2)
+    if request.url.path != "/metrics":
+        metrics.record_request(request.method, request.url.path, response.status_code, duration_s)
     # Never log note content, query secrets, cookies, session IDs, or CSRF tokens
     logger.info(
         json.dumps(
@@ -112,3 +118,29 @@ def health_check():
             content={"status": "error", "db": "disconnected"},
         )
     return {"status": "ok", "db": "ok"}
+
+
+@api_app.get("/metrics", include_in_schema=False)
+def prometheus_metrics(request: Request):
+    """Expose Prometheus exposition metrics (bearer-token protected in production)."""
+    expected_token = getattr(settings, "METRICS_TOKEN", "")
+    if not expected_token:
+        if not getattr(settings, "DEBUG", False):
+            return JSONResponse(
+                status_code=status.HTTP_404_NOT_FOUND,
+                content={"error": {"code": "not_found", "message": "Not found"}},
+            )
+    else:
+        auth = request.headers.get("authorization") or ""
+        provided = auth[7:].strip() if auth.lower().startswith("bearer ") else ""
+        if not provided or not hmac.compare_digest(provided, expected_token):
+            return JSONResponse(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                content={"error": {"code": "unauthorized", "message": "Invalid metrics token"}},
+            )
+
+    return Response(
+        content=metrics.render_prometheus(),
+        media_type="text/plain; version=0.0.4; charset=utf-8",
+        headers={"Cache-Control": "no-store"},
+    )
