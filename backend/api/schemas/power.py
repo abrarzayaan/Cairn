@@ -179,3 +179,22 @@ class QuickCaptureOut(BaseModel):
     visibility: str
     mode: str
     updated_at: datetime
+
+
+class ActivityItemOut(BaseModel):
+    kind: Literal["note_created", "note_updated", "book_created", "review"] | str
+    label: str
+    title: str
+    href: str
+
+
+class ActivityDayOut(BaseModel):
+    date: str
+    items: list[ActivityItemOut] = []
+
+
+class UserActivityOut(BaseModel):
+    username: str
+    start_date: str
+    end_date: str
+    active_days: list[ActivityDayOut] = []

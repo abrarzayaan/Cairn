@@ -429,3 +429,63 @@ def test_quick_capture_new_note_and_scratchpad_append(api_client, client):
     assert res3.status_code == 201
     assert res3.json()["visibility"] == "private"
     assert res3.json()["title"] == "Redis Eviction Policy"
+
+
+@pytest.mark.django_db(transaction=True)
+def test_user_activity_calendar_privacy_and_history(api_client, client):
+    """Activity history exposes binary active dates and never leaks private-only dates."""
+    from datetime import timedelta
+
+    alice = User.objects.create_user(username="act_alice", github_id=9909)
+    bob = User.objects.create_user(username="act_bob", github_id=9910)
+    banned = User.objects.create_user(username="act_banned", github_id=9911, is_banned=True)
+
+    pub_note = create_note(
+        alice,
+        title="Public Architecture",
+        content_md="Shared design note",
+        visibility="public",
+        is_published=True,
+    )
+    priv_note = create_note(
+        alice,
+        title="Private Diary",
+        content_md="Secret thoughts",
+        visibility="private",
+    )
+
+    # Put private note on a distinct past date so we can verify zero date-oracle leak
+    past_dt = timezone.now() - timedelta(days=5)
+    Note.objects.filter(pk=priv_note.pk).update(created_at=past_dt, updated_at=past_dt)
+    priv_note.revisions.update(created_at=past_dt)
+    priv_date_str = timezone.localdate(past_dt).isoformat()
+    pub_date_str = timezone.localdate(pub_note.created_at).isoformat()
+    connection.close()
+
+    # Anonymous viewer sees public date, NEVER private-only date or private title
+    anon_res = api_client.get(f"/api/v1/users/{alice.username}/activity")
+    assert anon_res.status_code == 200
+    anon_days = {d["date"]: d["items"] for d in anon_res.json()["active_days"]}
+    assert pub_date_str in anon_days
+    assert priv_date_str not in anon_days
+    assert "Private Diary" not in str(anon_res.json())
+
+    # Bob also cannot see Alice's private-only active day
+    _login(api_client, client, bob)
+    bob_res = api_client.get(f"/api/v1/users/{alice.username}/activity")
+    assert bob_res.status_code == 200
+    assert priv_date_str not in {d["date"] for d in bob_res.json()["active_days"]}
+
+    # Owner Alice sees BOTH dates with their per-day history notes
+    api_client.cookies.clear()
+    _login(api_client, client, alice)
+    owner_res = api_client.get(f"/api/v1/users/{alice.username}/activity")
+    assert owner_res.status_code == 200
+    owner_days = {d["date"]: d["items"] for d in owner_res.json()["active_days"]}
+    assert pub_date_str in owner_days
+    assert priv_date_str in owner_days
+    assert any(i["title"] == "Private Diary" for i in owner_days[priv_date_str])
+
+    # Banned / missing user -> 404
+    assert api_client.get(f"/api/v1/users/{banned.username}/activity").status_code == 404
+    assert api_client.get("/api/v1/users/no_such_user_999/activity").status_code == 404

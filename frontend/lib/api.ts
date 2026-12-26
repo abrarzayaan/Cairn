@@ -1131,5 +1131,40 @@ export async function submitQuickCapture(payload: {
   return await res.json();
 }
 
+export interface ActivityItem {
+  kind: "note_created" | "note_updated" | "book_created" | "review" | string;
+  label: string;
+  title: string;
+  href: string;
+}
+
+export interface ActivityDay {
+  date: string;
+  items: ActivityItem[];
+}
+
+export interface UserActivityData {
+  username: string;
+  start_date: string;
+  end_date: string;
+  active_days: ActivityDay[];
+}
+
+export async function fetchUserActivity(
+  username: string,
+  days = 365
+): Promise<UserActivityData | null> {
+  try {
+    const res = await fetch(
+      `/api/v1/users/${encodeURIComponent(username)}/activity?days=${days}`,
+      { cache: "no-store", credentials: "include" }
+    );
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
 
 

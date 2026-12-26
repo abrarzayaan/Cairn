@@ -15,6 +15,7 @@ import {
 import { motion } from "motion/react";
 import AsciiAvatar from "@/components/AsciiAvatar";
 import BookCard from "@/components/BookCard";
+import ContributionHeatmap from "@/components/ContributionHeatmap";
 import CreateBookModal from "@/components/CreateBookModal";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
@@ -199,6 +200,9 @@ export default function ProfileViewClient({
           </div>
         </div>
       </Card>
+
+      {/* CONTRIBUTION HISTORY CALENDAR */}
+      <ContributionHeatmap username={initialProfile.username} />
 
       {/* TWO-COLUMN DESK: LEFT CATEGORY FILTER | RIGHT BOOKS + NOTES */}
       <div className="grid grid-cols-1 gap-8 lg:grid-cols-[220px_minmax(0,1fr)] lg:items-start">

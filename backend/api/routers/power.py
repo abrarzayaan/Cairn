@@ -16,10 +16,12 @@ from api.schemas.power import (
     RecallRateIn,
     ReviewQueueOut,
     ReviewSummaryOut,
+    UserActivityOut,
     UserGraphOut,
 )
 from apps.accounts.models import User
 from apps.notes.models import RecallCard
+from apps.notes.services.activity import get_user_activity_history
 from apps.notes.services.capture import quick_capture
 from apps.notes.services.graph import build_user_knowledge_graph
 from apps.notes.services.importer import import_markdown_bundle
@@ -81,6 +83,24 @@ def get_user_graph_endpoint(
             detail={"error": {"code": "not_found", "message": "User not found"}},
         )
     return UserGraphOut(**data)
+
+
+@router.get("/users/{username}/activity", response_model=UserActivityOut)
+def get_user_activity_endpoint(
+    username: str,
+    request: Request,
+    days: int = Query(default=365, ge=30, le=365),
+    viewer: User | None = Depends(get_current_user),
+):
+    """Return binary daily contribution calendar and per-day history notes."""
+    check_pat_scope(request, "read:notes")
+    data = get_user_activity_history(username, viewer, days=days)
+    if data is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "User not found"}},
+        )
+    return UserActivityOut(**data)
 
 
 @router.get("/review/summary", response_model=ReviewSummaryOut)
