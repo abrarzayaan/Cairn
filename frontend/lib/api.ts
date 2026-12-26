@@ -180,6 +180,8 @@ export interface NoteReference {
   title: string;
   url: string;
   ref_type: ReferenceType;
+  health_status?: "unchecked" | "ok" | "broken";
+  last_checked_at?: string | null;
   position: number;
 }
 

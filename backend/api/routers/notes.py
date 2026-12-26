@@ -103,6 +103,8 @@ def _serialize_note(
                 title=r.title,
                 url=r.url,
                 ref_type=r.ref_type,
+                health_status=r.health_status,
+                last_checked_at=r.last_checked_at,
                 position=r.position,
             )
             for r in note.references.all()

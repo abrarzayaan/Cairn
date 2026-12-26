@@ -6,12 +6,13 @@ from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, R
 from pydantic import BaseModel
 
 from api.deps import _get_session_store, get_current_user, require_user, verify_csrf
-from api.rate_limit import avatar_rate_limiter, get_client_ip
+from api.rate_limit import avatar_rate_limiter, get_client_ip, write_rate_limiter
 from api.schemas.notes import BookSummaryOut, CategoryOut
 from api.schemas.users import AuthStatus, DeleteAccountIn, UpdateBioIn, UserOut
 from apps.accounts.ascii_avatar import get_github_ascii_avatar
 from apps.accounts.models import User
 from apps.accounts.services import delete_user_account, export_user_notes_zip, update_user_bio
+from apps.core.worker import create_export_job, get_export_job_blob, get_export_job_meta
 from apps.moderation.services import invalidate_user_sessions
 from apps.search.services import get_user_profile
 
@@ -58,6 +59,14 @@ class AsciiAvatarOut(BaseModel):
     dark: str = ""
     cols: int = 24
     rows: int = 12
+
+
+class ExportJobOut(BaseModel):
+    job_id: str
+    status: str
+    filename: str = ""
+    size_bytes: int = 0
+    error: str = ""
 
 
 @router.get("/auth/me", response_model=AuthStatus)
@@ -118,6 +127,72 @@ def export_notes(user: User = Depends(require_user)):
     filename = f"cairn-{user.username}-export.zip"
     return Response(
         content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "private, no-store",
+        },
+    )
+
+
+@router.post("/auth/export/jobs", response_model=ExportJobOut, status_code=status.HTTP_202_ACCEPTED)
+def create_export_job_endpoint(
+    user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
+):
+    """Queue an async Markdown ZIP export job (runs inline if ARQ worker is not enabled)."""
+    write_rate_limiter.check(f"export:{user.id}")
+    meta = create_export_job(user.id)
+    return ExportJobOut(
+        job_id=meta["job_id"],
+        status=meta["status"],
+        filename=meta.get("filename", ""),
+        size_bytes=meta.get("size_bytes", 0),
+        error=meta.get("error", ""),
+    )
+
+
+@router.get("/auth/export/jobs/{job_id}", response_model=ExportJobOut)
+def get_export_job_status(job_id: str, user: User = Depends(require_user)):
+    """Check status of an owned export job. Returns 404 for non-owners or expired jobs."""
+    meta = get_export_job_meta(user.id, job_id)
+    if not meta:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "Export job not found"}},
+        )
+    return ExportJobOut(
+        job_id=meta["job_id"],
+        status=meta["status"],
+        filename=meta.get("filename", ""),
+        size_bytes=meta.get("size_bytes", 0),
+        error=meta.get("error", ""),
+    )
+
+
+@router.get("/auth/export/jobs/{job_id}/download")
+def download_export_job(job_id: str, user: User = Depends(require_user)):
+    """Download a completed export ZIP belonging to the authenticated user."""
+    meta = get_export_job_meta(user.id, job_id)
+    if not meta:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "Export job not found"}},
+        )
+    if meta.get("status") != "ready":
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail={"error": {"code": "not_ready", "message": "Export job is not ready yet"}},
+        )
+    blob = get_export_job_blob(user.id, job_id)
+    if blob is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail={"error": {"code": "not_found", "message": "Export archive expired"}},
+        )
+    filename = meta.get("filename") or f"cairn-{user.username}-export.zip"
+    return Response(
+        content=blob,
         media_type="application/zip",
         headers={
             "Content-Disposition": f'attachment; filename="{filename}"',

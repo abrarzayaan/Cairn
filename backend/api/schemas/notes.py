@@ -86,6 +86,8 @@ class NoteReferenceOut(BaseModel):
     title: str = ""
     url: str
     ref_type: str = "link"
+    health_status: str = "unchecked"
+    last_checked_at: datetime | None = None
     position: int = 0
 
 

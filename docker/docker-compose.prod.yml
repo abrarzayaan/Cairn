@@ -84,6 +84,30 @@ services:
       GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
       ADMIN_PATH: ${ADMIN_PATH:-admin-secret/}
       METRICS_TOKEN: ${METRICS_TOKEN:-}
+      ENABLE_ARQ_WORKER: ${ENABLE_ARQ_WORKER:-1}
+    depends_on:
+      db:
+        condition: service_healthy
+      pgbouncer:
+        condition: service_started
+      redis:
+        condition: service_healthy
+
+  worker:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    container_name: cairn_prod_worker
+    restart: unless-stopped
+    entrypoint: ["arq", "apps.core.worker.WorkerSettings"]
+    environment:
+      DJANGO_SETTINGS_MODULE: config.settings.prod
+      SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY in .env}
+      DATABASE_URL: postgres://${POSTGRES_USER:-cairn}:${POSTGRES_PASSWORD:-cairn_password}@pgbouncer:5432/${POSTGRES_DB:-cairn}
+      REDIS_URL: redis://redis:6379/0
+      FORCE_REDIS_CACHE: "1"
+      USE_PGBOUNCER: "1"
+      ARQ_WORKER_BOOT: "1"
     depends_on:
       db:
         condition: service_healthy

@@ -83,13 +83,16 @@ export default function NoteReferencesSection({
         {safeRefs.map((ref) => {
           const domain = getReferenceDomain(ref.url);
           const displayTitle = ref.title.trim() || domain;
+          const isBroken = ref.health_status === "broken";
           return (
             <li key={ref.id}>
               <a
                 href={ref.url}
                 target="_blank"
                 rel="noopener noreferrer nofollow ugc"
-                className="group flex items-center justify-between gap-3 rounded-md border border-border-default bg-surface-0 px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-surface-1 hover:no-underline"
+                className={`group flex items-center justify-between gap-3 rounded-md border bg-surface-0 px-3.5 py-2.5 transition-colors hover:border-border-strong hover:bg-surface-1 hover:no-underline ${
+                  isBroken ? "border-status-warning/40" : "border-border-default"
+                }`}
               >
                 <div className="flex min-w-0 items-center gap-2.5">
                   <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-sm bg-surface-1 text-accent group-hover:bg-surface-2">
@@ -106,6 +109,11 @@ export default function NoteReferencesSection({
                         ? "Image"
                         : "Link"}{" "}
                       &middot; {domain}
+                      {isBroken && (
+                        <span className="ml-1.5 text-status-warning">
+                          &middot; Link unavailable
+                        </span>
+                      )}
                     </p>
                   </div>
                 </div>

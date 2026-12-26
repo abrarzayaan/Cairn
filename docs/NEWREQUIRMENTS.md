@@ -261,9 +261,9 @@ Follows `TASK.md` discipline—each milestone finishes with passing tests and a 
 ---
 
 ### M13. Async Worker Queue (`ARQ`) & Reference Health
-- [ ] T13.1 `ARQ` Redis worker service + job registry + retry/dead-letter handling
-- [ ] T13.2 Move heavy account ZIP export (`>50` notes) & periodic revision/session pruning to async jobs
-- [ ] T13.3 Add `NoteReference` health fields (`health_status`, `last_checked_at`) + background link checker job + subtle reader UI indicator
+- [x] T13.1 `ARQ` Redis worker service + job registry + retry/dead-letter handling
+- [x] T13.2 Move heavy account ZIP export (`>50` notes) & periodic revision/session pruning to async jobs
+- [x] T13.3 Add `NoteReference` health fields (`health_status`, `last_checked_at`) + background link checker job + subtle reader UI indicator
 
 **Done when:** Worker processes queued jobs reliably, dead reference URLs are flagged asynchronously, and HTTP write endpoints stay < 50ms p50.
 

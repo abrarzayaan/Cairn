@@ -363,6 +363,11 @@ class NoteReference(models.Model):
         ("image", "Image"),
         ("link", "Link"),
     ]
+    HEALTH_CHOICES = [
+        ("unchecked", "Unchecked"),
+        ("ok", "OK"),
+        ("broken", "Broken"),
+    ]
 
     note = models.ForeignKey(
         Note,
@@ -376,6 +381,13 @@ class NoteReference(models.Model):
         default="link",
         choices=TYPE_CHOICES,
     )
+    health_status = models.CharField(
+        max_length=12,
+        default="unchecked",
+        choices=HEALTH_CHOICES,
+    )
+    http_status = models.PositiveSmallIntegerField(null=True, blank=True)
+    last_checked_at = models.DateTimeField(null=True, blank=True)
     position = models.PositiveSmallIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -387,9 +399,17 @@ class NoteReference(models.Model):
                 condition=models.Q(ref_type__in=["video", "image", "link"]),
                 name="note_references_type_check",
             ),
+            models.CheckConstraint(
+                condition=models.Q(health_status__in=["unchecked", "ok", "broken"]),
+                name="note_references_health_check",
+            ),
         ]
         indexes = [
             models.Index(fields=["note", "position", "id"], name="note_references_note_idx"),
+            models.Index(
+                fields=["health_status", "last_checked_at"],
+                name="note_references_health_idx",
+            ),
         ]
 
     def __str__(self):

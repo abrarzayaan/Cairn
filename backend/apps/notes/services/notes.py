@@ -245,6 +245,13 @@ def _sync_references(note: Note, raw_references: list[dict[str, Any]]) -> None:
             seen_urls.add(item["url"])
             cleaned.append(item)
 
+    existing_health = {
+        row["url"]: (row["health_status"], row["http_status"], row["last_checked_at"])
+        for row in NoteReference.objects.filter(note=note).values(
+            "url", "health_status", "http_status", "last_checked_at"
+        )
+    }
+
     NoteReference.objects.filter(note=note).delete()
     if cleaned:
         NoteReference.objects.bulk_create(
@@ -254,6 +261,9 @@ def _sync_references(note: Note, raw_references: list[dict[str, Any]]) -> None:
                     title=item["title"],
                     url=item["url"],
                     ref_type=item["ref_type"],
+                    health_status=existing_health.get(item["url"], ("unchecked", None, None))[0],
+                    http_status=existing_health.get(item["url"], ("unchecked", None, None))[1],
+                    last_checked_at=existing_health.get(item["url"], ("unchecked", None, None))[2],
                     position=idx,
                 )
                 for idx, item in enumerate(cleaned)
