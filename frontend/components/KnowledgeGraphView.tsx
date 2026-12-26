@@ -6,34 +6,65 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  Box,
+  ChevronRight,
   ExternalLink,
+  Folder,
   GitBranch,
   Maximize2,
+  Pause,
+  Play,
   Plus,
   Search,
   ZoomIn,
   ZoomOut,
 } from "lucide-react";
+import GraphCanvas3D from "@/components/GraphCanvas3D";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
-import { GraphEdge, GraphNode, UserGraphData } from "@/lib/api";
+import { UserGraphData } from "@/lib/api";
+import {
+  buildDeskHierarchyTree,
+  computeDeskHighlight,
+  HierarchyNode,
+} from "@/lib/graphTree";
 
 type QuickFilter = "all" | "missing" | "orphans";
+type GraphViewMode = "3d" | "2d";
 
-interface PositionedNode extends GraphNode {
+interface Positioned2D {
+  node: HierarchyNode;
   x: number;
   y: number;
+  w: number;
+  h: number;
 }
 
-const NODE_W = 196;
-const NODE_H = 54;
-const COL_GAP = 84;
-const ROW_GAP = 22;
-const PAD_X = 40;
-const PAD_Y = 36;
+const CARD_W: Record<HierarchyNode["kind"], number> = {
+  desk: 176,
+  category: 168,
+  book: 184,
+  note: 180,
+  missing: 172,
+};
+const CARD_H: Record<HierarchyNode["kind"], number> = {
+  desk: 46,
+  category: 48,
+  book: 52,
+  note: 52,
+  missing: 48,
+};
+const LEAF_STEP = 198;
+const TIER_Y_2D: Record<0 | 1 | 2 | 3, number> = {
+  0: 36,
+  1: 148,
+  2: 266,
+  3: 392,
+};
+const LEFT_RAIL_W = 104;
 
-function truncateLabel(text: string, maxLen = 24): string {
+function truncateLabel(text: string, maxLen = 21): string {
   return text.length > maxLen ? `${text.slice(0, maxLen - 1)}…` : text;
 }
 
@@ -43,159 +74,192 @@ export default function KnowledgeGraphView({
   initialGraph: UserGraphData;
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [viewMode, setViewMode] = useState<GraphViewMode>("3d");
+  const [autoOrbit, setAutoOrbit] = useState(true);
+  const [showWikilinks, setShowWikilinks] = useState(true);
+  const [resetSignal, setResetSignal] = useState(0);
+  const [collapsedKeys, setCollapsedKeys] = useState<Set<string>>(new Set());
+
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [bookFilter, setBookFilter] = useState<string>("all");
   const [tagFilter, setTagFilter] = useState<string>("all");
   const [quickFilter, setQuickFilter] = useState<QuickFilter>("all");
   const [query, setQuery] = useState("");
-  const [showPrereq, setShowPrereq] = useState(true);
-  const [showDeep, setShowDeep] = useState(true);
-  const [showRelated, setShowRelated] = useState(true);
 
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const dragRef = useRef<{
-    active: boolean;
-    startX: number;
-    startY: number;
-    origX: number;
-    origY: number;
-  }>({ active: false, startX: 0, startY: 0, origX: 0, origY: 0 });
+  const dragRef = useRef({
+    active: false,
+    startX: 0,
+    startY: 0,
+    origX: 0,
+    origY: 0,
+  });
+
+  // Collect all unique categories from initial graph for dropdown
+  const allCategories = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const n of initialGraph.nodes) {
+      if (n.status === "ok" && n.category_slug && n.category_name) {
+        map.set(n.category_slug, n.category_name);
+      }
+    }
+    return Array.from(map.entries())
+      .map(([slug, name]) => ({ slug, name }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [initialGraph.nodes]);
 
   const { visibleNodes, visibleEdges } = useMemo(() => {
     const q = query.trim().toLowerCase();
     const matchedKeys = new Set<string>();
 
     for (const node of initialGraph.nodes) {
-      if (bookFilter !== "all" && node.status === "ok" && node.book_slug !== bookFilter) {
+      if (categoryFilter !== "all") {
+        if (categoryFilter === "__standalone__") {
+          if (node.status !== "ok" || node.book_slug) continue;
+        } else if (
+          node.status !== "ok" ||
+          node.category_slug !== categoryFilter
+        ) {
+          continue;
+        }
+      }
+      if (
+        bookFilter !== "all" &&
+        node.status === "ok" &&
+        node.book_slug !== bookFilter
+      ) {
         continue;
       }
-      if (tagFilter !== "all" && node.status === "ok" && !node.tags.includes(tagFilter)) {
+      if (
+        tagFilter !== "all" &&
+        node.status === "ok" &&
+        !node.tags.includes(tagFilter)
+      ) {
         continue;
       }
-      if (quickFilter === "missing" && !(node.status === "missing" || node.has_missing_links)) {
+      if (
+        quickFilter === "missing" &&
+        !(node.status === "missing" || node.has_missing_links)
+      ) {
         continue;
       }
-      if (quickFilter === "orphans" && !(node.status === "ok" && node.is_orphan)) {
+      if (
+        quickFilter === "orphans" &&
+        !(node.status === "ok" && node.is_orphan)
+      ) {
         continue;
       }
-      if (q && !node.title.toLowerCase().includes(q)) {
+      if (
+        q &&
+        !node.title.toLowerCase().includes(q) &&
+        !(node.book_title || "").toLowerCase().includes(q) &&
+        !(node.category_name || "").toLowerCase().includes(q)
+      ) {
         continue;
       }
       matchedKeys.add(node.key);
     }
 
-    // Keep missing/private endpoints connected to matching notes when book/tag/query filtered
-    const allowedTypes = new Set<string>();
-    if (showPrereq) allowedTypes.add("prereq");
-    if (showDeep) allowedTypes.add("deep");
-    if (showRelated) allowedTypes.add("related");
-
     const keptEdges = initialGraph.edges.filter(
-      (e) =>
-        allowedTypes.has(e.link_type) &&
-        matchedKeys.has(e.source) &&
-        matchedKeys.has(e.target),
+      (e) => matchedKeys.has(e.source) && matchedKeys.has(e.target),
     );
-
     const keptNodes = initialGraph.nodes.filter((n) => matchedKeys.has(n.key));
     return { visibleNodes: keptNodes, visibleEdges: keptEdges };
   }, [
     initialGraph,
+    categoryFilter,
     bookFilter,
     tagFilter,
     quickFilter,
     query,
-    showPrereq,
-    showDeep,
-    showRelated,
   ]);
 
-  // Deterministic layered DAG layout (prerequisites on left -> dependents on right)
-  const layout = useMemo(() => {
-    const byLayer = new Map<number, GraphNode[]>();
-    for (const node of visibleNodes) {
-      const list = byLayer.get(node.layer) || [];
-      list.push(node);
-      byLayer.set(node.layer, list);
-    }
+  // Unified 4-Tier Desk Hierarchy Tree (Desk -> Category -> Book -> Note)
+  const tree = useMemo(
+    () =>
+      buildDeskHierarchyTree(
+        initialGraph.username,
+        visibleNodes,
+        visibleEdges,
+        collapsedKeys,
+      ),
+    [initialGraph.username, visibleNodes, visibleEdges, collapsedKeys],
+  );
 
-    const sortedLayers = Array.from(byLayer.keys()).sort((a, b) => a - b);
-    const positioned: PositionedNode[] = [];
-    const posMap = new Map<string, PositionedNode>();
-    let maxRows = 1;
+  const highlight = useMemo(
+    () => computeDeskHighlight(tree, selectedKey),
+    [tree, selectedKey],
+  );
 
-    sortedLayers.forEach((layerNum, colIdx) => {
-      const colNodes = byLayer.get(layerNum) || [];
-      if (colNodes.length > maxRows) maxRows = colNodes.length;
-      colNodes.forEach((node, rowIdx) => {
-        const p: PositionedNode = {
-          ...node,
-          x: PAD_X + colIdx * (NODE_W + COL_GAP),
-          y: PAD_Y + rowIdx * (NODE_H + ROW_GAP),
-        };
-        positioned.push(p);
-        posMap.set(p.key, p);
-      });
-    });
+  // Reingold-Tilford bottom-up exact subtree width allocation for 2D Tree (zero overlaps!)
+  const layout2D = useMemo(() => {
+    const posMap = new Map<string, Positioned2D>();
+    const list: Positioned2D[] = [];
+    const root = tree.nodeMap.get(tree.rootKey);
+    if (!root) return { list, posMap, width: 900, height: 520 };
 
-    const width = Math.max(760, PAD_X * 2 + Math.max(1, sortedLayers.length) * (NODE_W + COL_GAP));
-    const height = Math.max(460, PAD_Y * 2 + maxRows * (NODE_H + ROW_GAP));
-    return { nodes: positioned, posMap, width, height };
-  }, [visibleNodes]);
-
-  // Upstream (prerequisites to read first) and downstream (dependents unlocked)
-  const highlight = useMemo(() => {
-    if (!selectedKey || !layout.posMap.has(selectedKey)) {
-      return null;
-    }
-
-    // In NoteLink: source -> target (prereq) means source requires target.
-    // Upstream of X = prerequisites of X (follow source -> target for prereq)
-    // Downstream of X = notes requiring X (follow target -> source for prereq)
-    const prereqOut = new Map<string, string[]>();
-    const prereqIn = new Map<string, string[]>();
-    for (const e of visibleEdges) {
-      if (e.link_type !== "prereq") continue;
-      prereqOut.set(e.source, [...(prereqOut.get(e.source) || []), e.target]);
-      prereqIn.set(e.target, [...(prereqIn.get(e.target) || []), e.source]);
-    }
-
-    const bfs = (start: string, adj: Map<string, string[]>): Set<string> => {
-      const visited = new Set<string>();
-      const queue = [start];
-      while (queue.length > 0) {
-        const curr = queue.shift()!;
-        for (const nxt of adj.get(curr) || []) {
-          if (!visited.has(nxt) && nxt !== start) {
-            visited.add(nxt);
-            queue.push(nxt);
-          }
-        }
+    const subtreeWidth = new Map<string, number>();
+    const measure = (key: string): number => {
+      const n = tree.nodeMap.get(key);
+      if (!n || n.childrenKeys.length === 0) {
+        subtreeWidth.set(key, LEAF_STEP);
+        return LEAF_STEP;
       }
-      return visited;
+      let sum = 0;
+      for (const c of n.childrenKeys) sum += measure(c);
+      const w = Math.max(LEAF_STEP, sum);
+      subtreeWidth.set(key, w);
+      return w;
+    };
+    const totalW = measure(root.key);
+
+    const place = (key: string, leftEdge: number) => {
+      const n = tree.nodeMap.get(key);
+      if (!n) return;
+      const span = subtreeWidth.get(key) || LEAF_STEP;
+      const w = CARD_W[n.kind];
+      const h = CARD_H[n.kind];
+      const centerX = leftEdge + span / 2;
+      const entry: Positioned2D = {
+        node: n,
+        x: centerX - w / 2,
+        y: TIER_Y_2D[n.tier],
+        w,
+        h,
+      };
+      posMap.set(key, entry);
+      list.push(entry);
+
+      let childLeft = leftEdge;
+      for (const cKey of n.childrenKeys) {
+        const cw = subtreeWidth.get(cKey) || LEAF_STEP;
+        place(cKey, childLeft);
+        childLeft += cw;
+      }
     };
 
-    const upstream = bfs(selectedKey, prereqOut);
-    const downstream = bfs(selectedKey, prereqIn);
-    const relatedDirect = new Set<string>();
-    for (const e of visibleEdges) {
-      if (e.link_type === "prereq") continue;
-      if (e.source === selectedKey) relatedDirect.add(e.target);
-      if (e.target === selectedKey) relatedDirect.add(e.source);
-    }
+    place(root.key, LEFT_RAIL_W + 24);
+    return {
+      list,
+      posMap,
+      width: Math.max(920, LEFT_RAIL_W + totalW + 64),
+      height: 520,
+    };
+  }, [tree]);
 
-    const active = new Set<string>([
-      selectedKey,
-      ...upstream,
-      ...downstream,
-      ...relatedDirect,
-    ]);
-    return { upstream, downstream, relatedDirect, active };
-  }, [selectedKey, visibleEdges, layout.posMap]);
+  const selectedNode = selectedKey ? tree.nodeMap.get(selectedKey) || null : null;
 
-  const selectedNode = selectedKey ? layout.posMap.get(selectedKey) || null : null;
+  const toggleCollapse = (key: string) => {
+    setCollapsedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
 
-  const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
+  const handlePointerDown2D = (e: React.PointerEvent<SVGSVGElement>) => {
     if ((e.target as Element).closest("[data-graph-node]")) return;
     dragRef.current = {
       active: true,
@@ -206,7 +270,7 @@ export default function KnowledgeGraphView({
     };
   };
 
-  const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
+  const handlePointerMove2D = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!dragRef.current.active) return;
     setPan({
       x: dragRef.current.origX + (e.clientX - dragRef.current.startX),
@@ -214,61 +278,15 @@ export default function KnowledgeGraphView({
     });
   };
 
-  const handlePointerUp = () => {
+  const handlePointerUp2D = () => {
     dragRef.current.active = false;
   };
 
   const resetView = () => {
     setZoom(1);
     setPan({ x: 0, y: 0 });
-  };
-
-  const renderEdgePath = (edge: GraphEdge) => {
-    // Visual flow: for prereq (source requires target), draw arrow target -> source (left to right)
-    const isPrereq = edge.link_type === "prereq";
-    const fromNode = layout.posMap.get(isPrereq ? edge.target : edge.source);
-    const toNode = layout.posMap.get(isPrereq ? edge.source : edge.target);
-    if (!fromNode || !toNode) return null;
-
-    const x1 = fromNode.x + NODE_W;
-    const y1 = fromNode.y + NODE_H / 2;
-    const x2 = toNode.x;
-    const y2 = toNode.y + NODE_H / 2;
-    const dx = Math.max(40, Math.abs(x2 - x1) * 0.45);
-    const d =
-      x2 >= x1
-        ? `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`
-        : `M ${fromNode.x + NODE_W / 2} ${fromNode.y} C ${fromNode.x + NODE_W / 2} ${fromNode.y - 44}, ${toNode.x + NODE_W / 2} ${toNode.y - 44}, ${toNode.x + NODE_W / 2} ${toNode.y}`;
-
-    const isHighlighted =
-      !highlight ||
-      (highlight.active.has(edge.source) && highlight.active.has(edge.target));
-
-    const strokeColor =
-      edge.link_type === "prereq"
-        ? "var(--accent)"
-        : edge.link_type === "deep"
-        ? "var(--text-secondary)"
-        : "var(--border-strong)";
-
-    return (
-      <path
-        key={`${edge.source}-${edge.target}-${edge.link_type}`}
-        d={d}
-        fill="none"
-        stroke={strokeColor}
-        strokeWidth={isPrereq ? (highlight && isHighlighted ? 2 : 1.5) : 1.1}
-        strokeDasharray={
-          edge.link_type === "deep"
-            ? "5 4"
-            : edge.link_type === "related"
-            ? "2 3"
-            : undefined
-        }
-        opacity={isHighlighted ? 0.88 : 0.14}
-        markerEnd={isPrereq ? "url(#cairn-arrow-prereq)" : "url(#cairn-arrow-muted)"}
-      />
-    );
+    setSelectedKey(null);
+    setResetSignal((s) => s + 1);
   };
 
   return (
@@ -281,50 +299,144 @@ export default function KnowledgeGraphView({
               href={`/u/${initialGraph.username}`}
               className="inline-flex items-center gap-1 text-text-secondary hover:text-accent hover:no-underline"
             >
-              <ArrowLeft className="h-3.5 w-3.5" />
-              @{initialGraph.username}
+              <ArrowLeft className="h-3.5 w-3.5" />@{initialGraph.username}
             </Link>
             <span>/</span>
-            <span>Knowledge Graph</span>
+            <span>Knowledge Tree</span>
           </div>
           <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-text-primary">
             <GitBranch className="h-5 w-5 text-accent" />
-            Prerequisite Graph
+            Desk Knowledge Tree
           </h1>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
           <Badge variant="outline" size="sm">
-            {initialGraph.stats.total_notes} notes
+            {tree.categories.length} shelves
           </Badge>
           <Badge variant="outline" size="sm">
-            {initialGraph.stats.total_edges} links
+            {initialGraph.books.length} books
+          </Badge>
+          <Badge variant="outline" size="sm">
+            {initialGraph.stats.total_notes} notes
           </Badge>
           {initialGraph.stats.missing_links > 0 && (
             <Badge variant="warning" size="sm">
               {initialGraph.stats.missing_links} missing
             </Badge>
           )}
-          <Badge variant="outline" size="sm">
-            {initialGraph.stats.orphan_notes} orphans
-          </Badge>
         </div>
       </div>
+
+      {/* Category Color Legend Pills (click to quick-filter!) */}
+      {tree.categories.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => {
+              setCategoryFilter("all");
+              setBookFilter("all");
+            }}
+            className={`rounded-sm border px-2 py-0.5 text-xs transition-colors ${
+              categoryFilter === "all"
+                ? "border-accent bg-accent-light font-medium text-accent"
+                : "border-border-default bg-surface-0 text-text-secondary hover:text-text-primary"
+            }`}
+          >
+            All categories
+          </button>
+          {tree.categories.map((c) => {
+            const active = categoryFilter === c.slug;
+            return (
+              <button
+                key={c.slug}
+                type="button"
+                onClick={() => {
+                  setCategoryFilter((prev) =>
+                    prev === c.slug ? "all" : c.slug,
+                  );
+                  setBookFilter("all");
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 text-xs transition-colors ${
+                  active
+                    ? "border-text-primary bg-surface-2 font-medium text-text-primary"
+                    : "border-border-subtle bg-surface-0 text-text-secondary hover:border-border-strong hover:text-text-primary"
+                }`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full"
+                  style={{ backgroundColor: c.color }}
+                />
+                <span>{c.name}</span>
+                <span className="font-mono text-[10px] text-text-tertiary">
+                  {c.count}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* Controls Bar */}
       <Card variant="flat" className="p-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="relative min-w-[180px] flex-1">
+          {/* 3D Tree / 2D Tree Switcher */}
+          <div className="flex items-center rounded-sm border border-border-default bg-surface-0 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setViewMode("3d")}
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2.5 py-1 text-xs transition-colors ${
+                viewMode === "3d"
+                  ? "bg-accent font-medium text-white"
+                  : "text-text-tertiary hover:text-text-primary"
+              }`}
+            >
+              <Box className="h-3.5 w-3.5" />
+              3D Tree
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("2d")}
+              className={`inline-flex items-center gap-1 rounded-[3px] px-2.5 py-1 text-xs transition-colors ${
+                viewMode === "2d"
+                  ? "bg-accent font-medium text-white"
+                  : "text-text-tertiary hover:text-text-primary"
+              }`}
+            >
+              <GitBranch className="h-3.5 w-3.5" />
+              2D Tree
+            </button>
+          </div>
+
+          <div className="relative min-w-[170px] flex-1">
             <Search className="pointer-events-none absolute left-2.5 top-2 h-3.5 w-3.5 text-text-tertiary" />
             <input
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Filter nodes by title..."
-              aria-label="Filter graph nodes"
+              placeholder="Search category, book, or note..."
+              aria-label="Filter desk tree"
               className="h-8 w-full rounded-sm border border-border-default bg-surface-0 pl-8 pr-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
             />
           </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => {
+              setCategoryFilter(e.target.value);
+              setBookFilter("all");
+            }}
+            aria-label="Filter by category"
+            className="h-8 rounded-sm border border-border-default bg-surface-0 px-2.5 text-xs text-text-primary focus:border-accent focus:outline-none"
+          >
+            <option value="all">All categories</option>
+            {allCategories.map((c) => (
+              <option key={c.slug} value={c.slug}>
+                {c.name}
+              </option>
+            ))}
+            <option value="__standalone__">Standalone notes</option>
+          </select>
 
           <select
             value={bookFilter}
@@ -358,7 +470,7 @@ export default function KnowledgeGraphView({
             {(
               [
                 ["all", "All"],
-                ["missing", "Missing links"],
+                ["missing", "Missing"],
                 ["orphans", "Orphans"],
               ] as [QuickFilter, string][]
             ).map(([val, label]) => (
@@ -377,42 +489,41 @@ export default function KnowledgeGraphView({
             ))}
           </div>
 
-          <div className="flex items-center gap-2 text-xs text-text-secondary">
-            <label className="inline-flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={showPrereq}
-                onChange={(e) => setShowPrereq(e.target.checked)}
-                className="accent-accent"
-              />
-              <span>prereq</span>
-            </label>
-            <label className="inline-flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={showDeep}
-                onChange={(e) => setShowDeep(e.target.checked)}
-                className="accent-accent"
-              />
-              <span>deep</span>
-            </label>
-            <label className="inline-flex items-center gap-1">
-              <input
-                type="checkbox"
-                checked={showRelated}
-                onChange={(e) => setShowRelated(e.target.checked)}
-                className="accent-accent"
-              />
-              <span>related</span>
-            </label>
-          </div>
+          <label className="inline-flex items-center gap-1.5 text-xs text-text-secondary">
+            <input
+              type="checkbox"
+              checked={showWikilinks}
+              onChange={(e) => setShowWikilinks(e.target.checked)}
+              className="accent-accent"
+            />
+            <span>Wikilinks</span>
+          </label>
 
           <div className="ml-auto flex items-center gap-1">
+            {viewMode === "3d" && (
+              <Button
+                type="button"
+                size="icon"
+                variant={autoOrbit ? "secondary" : "ghost"}
+                onClick={() => setAutoOrbit((v) => !v)}
+                title={autoOrbit ? "Pause 3D orbit" : "Resume 3D orbit"}
+                aria-label={autoOrbit ? "Pause 3D orbit" : "Resume 3D orbit"}
+                className="h-7 w-7"
+              >
+                {autoOrbit ? (
+                  <Pause className="h-3.5 w-3.5" />
+                ) : (
+                  <Play className="h-3.5 w-3.5" />
+                )}
+              </Button>
+            )}
             <Button
               type="button"
               size="icon"
               variant="secondary"
-              onClick={() => setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))}
+              onClick={() =>
+                setZoom((z) => Math.max(0.45, Number((z - 0.15).toFixed(2))))
+              }
               aria-label="Zoom out"
               className="h-7 w-7"
             >
@@ -425,7 +536,9 @@ export default function KnowledgeGraphView({
               type="button"
               size="icon"
               variant="secondary"
-              onClick={() => setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))}
+              onClick={() =>
+                setZoom((z) => Math.min(2, Number((z + 0.15).toFixed(2))))
+              }
               aria-label="Zoom in"
               className="h-7 w-7"
             >
@@ -436,6 +549,7 @@ export default function KnowledgeGraphView({
               size="icon"
               variant="ghost"
               onClick={resetView}
+              title="Reset camera & selection"
               aria-label="Reset view"
               className="h-7 w-7"
             >
@@ -445,36 +559,48 @@ export default function KnowledgeGraphView({
         </div>
       </Card>
 
-      {/* Main Graph Canvas + Side Inspector */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_280px]">
+      {/* Main Canvas + Tree Inspector */}
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_290px]">
         <Card variant="flat" className="relative overflow-hidden bg-surface-1">
-          {layout.nodes.length === 0 ? (
-            <div className="flex h-[460px] flex-col items-center justify-center gap-2 p-8 text-center">
+          {visibleNodes.length === 0 ? (
+            <div className="flex h-[580px] flex-col items-center justify-center gap-2 p-8 text-center">
               <p className="text-sm font-medium text-text-primary">
                 No notes match the current filter.
               </p>
               <p className="text-xs text-text-secondary">
-                Link notes with <code className="font-mono">[[prereq:Title]]</code> to build a reading graph.
+                Clear filters or create a Book and Chapter to grow your Desk Tree.
               </p>
             </div>
+          ) : viewMode === "3d" ? (
+            <GraphCanvas3D
+              tree={tree}
+              selectedKey={selectedKey}
+              highlight={highlight}
+              showWikilinks={showWikilinks}
+              autoOrbit={autoOrbit}
+              zoom={zoom}
+              resetSignal={resetSignal}
+              onSelectNode={setSelectedKey}
+              onZoomChange={setZoom}
+            />
           ) : (
             <svg
-              className="h-[540px] w-full cursor-grab select-none active:cursor-grabbing"
-              onPointerDown={handlePointerDown}
-              onPointerMove={handlePointerMove}
-              onPointerUp={handlePointerUp}
-              onPointerLeave={handlePointerUp}
+              className="h-[580px] w-full cursor-grab select-none active:cursor-grabbing"
+              onPointerDown={handlePointerDown2D}
+              onPointerMove={handlePointerMove2D}
+              onPointerUp={handlePointerUp2D}
+              onPointerLeave={handlePointerUp2D}
               onClick={(e) => {
                 if (!(e.target as Element).closest("[data-graph-node]")) {
                   setSelectedKey(null);
                 }
               }}
               role="img"
-              aria-label={`Knowledge graph for @${initialGraph.username}`}
+              aria-label={`2D Desk Hierarchy Tree for @${initialGraph.username}`}
             >
               <defs>
                 <marker
-                  id="cairn-arrow-prereq"
+                  id="cairn-wl-prereq"
                   viewBox="0 0 10 10"
                   refX="8"
                   refY="5"
@@ -484,108 +610,255 @@ export default function KnowledgeGraphView({
                 >
                   <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="var(--accent)" />
                 </marker>
-                <marker
-                  id="cairn-arrow-muted"
-                  viewBox="0 0 10 10"
-                  refX="8"
-                  refY="5"
-                  markerWidth="5"
-                  markerHeight="5"
-                  orient="auto-start-reverse"
-                >
-                  <path d="M 0 2 L 8 5 L 0 8 z" fill="var(--border-strong)" />
-                </marker>
               </defs>
 
               <g transform={`translate(${pan.x}, ${pan.y}) scale(${zoom})`}>
-                {visibleEdges.map(renderEdgePath)}
+                {/* 4 Horizontal Hierarchy Guides */}
+                {(
+                  [
+                    [0, "DESK · ROOT"],
+                    [1, "CATEGORY"],
+                    [2, "BOOK"],
+                    [3, "NOTE"],
+                  ] as [0 | 1 | 2 | 3, string][]
+                ).map(([tier, label]) => {
+                  const y = TIER_Y_2D[tier] + 24;
+                  return (
+                    <g key={tier}>
+                      <line
+                        x1={LEFT_RAIL_W}
+                        y1={y}
+                        x2={layout2D.width}
+                        y2={y}
+                        stroke={
+                          tier === 0 ? "var(--accent)" : "var(--border-subtle)"
+                        }
+                        strokeWidth={1}
+                        strokeDasharray={tier === 0 ? "none" : "4 4"}
+                        opacity={tier === 0 ? 0.25 : 0.75}
+                      />
+                      <text
+                        x={14}
+                        y={y + 3}
+                        fill={
+                          tier === 0 ? "var(--accent)" : "var(--text-tertiary)"
+                        }
+                        fontSize={10}
+                        fontWeight={600}
+                        fontFamily="var(--font-mono)"
+                      >
+                        {label}
+                      </text>
+                    </g>
+                  );
+                })}
 
-                {layout.nodes.map((node) => {
-                  const isSelected = selectedKey === node.key;
-                  const isUpstream = highlight?.upstream.has(node.key) ?? false;
-                  const isDownstream = highlight?.downstream.has(node.key) ?? false;
-                  const isDimmed = Boolean(highlight && !highlight.active.has(node.key));
+                {/* Structural Top -> Down Hierarchy Branches */}
+                {tree.treeEdges.map((edge) => {
+                  const p = layout2D.posMap.get(edge.parentKey);
+                  const c = layout2D.posMap.get(edge.childKey);
+                  if (!p || !c) return null;
 
-                  let borderStroke = "var(--border-default)";
-                  let fillBg = "var(--surface-0)";
-                  if (isSelected) {
-                    borderStroke = "var(--accent)";
-                    fillBg = "var(--surface-0)";
-                  } else if (isUpstream) {
-                    borderStroke = "var(--accent)";
-                  } else if (isDownstream) {
-                    borderStroke = "var(--text-primary)";
-                  } else if (node.status === "missing") {
-                    borderStroke = "var(--warn)";
-                  }
+                  const x1 = p.x + p.w / 2;
+                  const y1 = p.y + p.h;
+                  const x2 = c.x + c.w / 2;
+                  const y2 = c.y;
+                  const midY = (y1 + y2) / 2;
+                  const d = `M ${x1} ${y1} C ${x1} ${midY}, ${x2} ${midY}, ${x2} ${y2}`;
 
-                  const subLabel =
-                    node.status === "missing"
-                      ? "Missing link"
-                      : node.status === "private"
-                      ? "Private note"
-                      : node.book_title
-                      ? truncateLabel(node.book_title, 26)
-                      : `Layer ${node.layer + 1}`;
+                  const isActive =
+                    !highlight ||
+                    (highlight.activeKeys.has(edge.parentKey) &&
+                      highlight.activeKeys.has(edge.childKey));
+                  const isBreadcrumb =
+                    highlight &&
+                    highlight.breadcrumb.some((b) => b.key === edge.parentKey) &&
+                    highlight.breadcrumb.some((b) => b.key === edge.childKey);
+
+                  return (
+                    <path
+                      key={`tree-${edge.parentKey}-${edge.childKey}`}
+                      d={d}
+                      fill="none"
+                      stroke={edge.color}
+                      strokeWidth={isBreadcrumb ? 2.4 : 1.5}
+                      opacity={isActive ? (isBreadcrumb ? 1 : 0.7) : 0.12}
+                    />
+                  );
+                })}
+
+                {/* Optional Wikilink Cross-Arcs below Tier 3 Notes */}
+                {(showWikilinks ||
+                  selectedNode?.kind === "note" ||
+                  selectedNode?.kind === "missing") &&
+                  tree.wikilinks.map((wl) => {
+                    const isPrereq = wl.link_type === "prereq";
+                    const fromP = layout2D.posMap.get(
+                      isPrereq ? wl.target : wl.source,
+                    );
+                    const toP = layout2D.posMap.get(
+                      isPrereq ? wl.source : wl.target,
+                    );
+                    if (!fromP || !toP) return null;
+
+                    const isSelectedRel =
+                      highlight &&
+                      (selectedNode?.kind === "note" ||
+                        selectedNode?.kind === "missing") &&
+                      highlight.activeKeys.has(wl.source) &&
+                      highlight.activeKeys.has(wl.target);
+
+                    if (
+                      (selectedNode?.kind === "note" ||
+                        selectedNode?.kind === "missing") &&
+                      !isSelectedRel
+                    ) {
+                      return null;
+                    }
+
+                    const x1 = fromP.x + fromP.w / 2;
+                    const y1 = fromP.y + fromP.h;
+                    const x2 = toP.x + toP.w / 2;
+                    const y2 = toP.y + toP.h;
+                    const dist = Math.abs(x2 - x1);
+                    const sag = Math.min(115, 28 + dist * 0.14);
+                    const d = `M ${x1} ${y1} Q ${(x1 + x2) / 2} ${
+                      Math.max(y1, y2) + sag
+                    }, ${x2} ${y2}`;
+
+                    return (
+                      <path
+                        key={`wl-${wl.source}-${wl.target}-${wl.link_type}`}
+                        d={d}
+                        fill="none"
+                        stroke={
+                          isSelectedRel ? "var(--accent)" : "var(--text-tertiary)"
+                        }
+                        strokeWidth={isSelectedRel ? 1.9 : 1}
+                        strokeDasharray={isPrereq ? "5 3" : "2 3"}
+                        opacity={isSelectedRel ? 0.92 : 0.28}
+                        markerEnd={
+                          isPrereq && isSelectedRel
+                            ? "url(#cairn-wl-prereq)"
+                            : undefined
+                        }
+                      />
+                    );
+                  })}
+
+                {/* 2D Hierarchy Cards */}
+                {layout2D.list.map((entry) => {
+                  const { node, x, y, w, h } = entry;
+                  const isSel = selectedKey === node.key;
+                  const isActive = !highlight || highlight.activeKeys.has(node.key);
+                  const isCollapsed = collapsedKeys.has(node.key);
+                  const canCollapse =
+                    node.kind === "category" || node.kind === "book";
 
                   return (
                     <g
                       key={node.key}
                       data-graph-node="true"
-                      transform={`translate(${node.x}, ${node.y})`}
+                      transform={`translate(${x}, ${y})`}
                       onClick={() =>
-                        setSelectedKey((prev) => (prev === node.key ? null : node.key))
+                        setSelectedKey((prev) =>
+                          prev === node.key ? null : node.key,
+                        )
                       }
-                      style={{ cursor: "pointer", opacity: isDimmed ? 0.22 : 1 }}
+                      style={{ cursor: "pointer", opacity: isActive ? 1 : 0.18 }}
                     >
                       <rect
-                        width={NODE_W}
-                        height={NODE_H}
-                        rx={3}
-                        fill={fillBg}
-                        stroke={borderStroke}
-                        strokeWidth={isSelected || isUpstream ? 2 : 1}
-                        strokeDasharray={node.status === "missing" ? "4 3" : undefined}
+                        width={w}
+                        height={h}
+                        rx={node.kind === "desk" ? 6 : 3}
+                        fill={
+                          node.kind === "desk"
+                            ? "var(--accent)"
+                            : "var(--surface-0)"
+                        }
+                        stroke={
+                          isSel
+                            ? node.color
+                            : node.kind === "desk"
+                            ? "var(--accent)"
+                            : node.kind === "missing"
+                            ? "var(--warn)"
+                            : "var(--border-default)"
+                        }
+                        strokeWidth={isSel ? 2.2 : 1.1}
+                        strokeDasharray={
+                          node.kind === "missing" ? "4 3" : undefined
+                        }
                       />
-                      {isSelected && (
+                      {/* Top color stripe matching Category family */}
+                      {node.kind !== "desk" && (
                         <rect
                           x={0}
                           y={0}
-                          width={4}
-                          height={NODE_H}
+                          width={w}
+                          height={3}
                           rx={1}
-                          fill="var(--accent)"
+                          fill={node.color}
                         />
                       )}
                       <text
-                        x={12}
-                        y={22}
-                        fill="var(--text-primary)"
+                        x={11}
+                        y={node.kind === "desk" ? 20 : 22}
+                        fill={
+                          node.kind === "desk"
+                            ? "#ffffff"
+                            : "var(--text-primary)"
+                        }
                         fontSize={12}
-                        fontWeight={isSelected ? 600 : 500}
+                        fontWeight={node.kind === "note" ? 500 : 600}
                         fontFamily="var(--font-sans)"
                       >
-                        {truncateLabel(node.title, 23)}
+                        {truncateLabel(node.title, canCollapse ? 18 : 21)}
                       </text>
                       <text
-                        x={12}
-                        y={40}
+                        x={11}
+                        y={node.kind === "desk" ? 36 : 39}
                         fill={
-                          node.status === "missing"
+                          node.kind === "desk"
+                            ? "rgba(255,255,255,0.85)"
+                            : node.kind === "missing"
                             ? "var(--warn)"
-                            : isUpstream
-                            ? "var(--accent)"
                             : "var(--text-tertiary)"
                         }
                         fontSize={10}
                         fontFamily="var(--font-mono)"
                       >
-                        {isUpstream
-                          ? "Read first · " + truncateLabel(subLabel, 14)
-                          : isDownstream
-                          ? "Unlocks · " + truncateLabel(subLabel, 16)
-                          : subLabel}
+                        {truncateLabel(node.subtitle, 24)}
                       </text>
+
+                      {/* Expand / Collapse +/- pill on Category & Book nodes */}
+                      {canCollapse && (
+                        <g
+                          transform={`translate(${w - 22}, 10)`}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            toggleCollapse(node.key);
+                          }}
+                        >
+                          <rect
+                            width={14}
+                            height={14}
+                            rx={2}
+                            fill="var(--surface-2)"
+                          />
+                          <text
+                            x={7}
+                            y={10.5}
+                            textAnchor="middle"
+                            fill="var(--text-primary)"
+                            fontSize={10}
+                            fontWeight={700}
+                            fontFamily="var(--font-mono)"
+                          >
+                            {isCollapsed ? "+" : "−"}
+                          </text>
+                        </g>
+                      )}
                     </g>
                   );
                 })}
@@ -596,81 +869,125 @@ export default function KnowledgeGraphView({
           {/* Legend */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border-subtle bg-surface-0 px-3 py-2 text-[11px] text-text-tertiary">
             <div className="flex flex-wrap items-center gap-3">
-              <span>Flow: Prerequisites (left) → Dependents (right)</span>
-              <span>Click any node to highlight upstream &amp; downstream path</span>
-            </div>
-            {initialGraph.truncated && (
-              <span className="text-status-warning">
-                Showing top 250 notes (filter by book or tag to narrow)
+              <span>
+                Hierarchy: <strong>@Desk</strong> → <strong>Category</strong> →{" "}
+                <strong>Book</strong> → <strong>Note</strong>
               </span>
+              <span>Click any Category, Book, or Note to trace its branch</span>
+            </div>
+            {collapsedKeys.size > 0 && (
+              <button
+                type="button"
+                onClick={() => setCollapsedKeys(new Set())}
+                className="font-medium text-accent hover:underline"
+              >
+                Expand all ({collapsedKeys.size} collapsed)
+              </button>
             )}
           </div>
         </Card>
 
-        {/* Inspector Panel */}
+        {/* Tree Inspector */}
         <aside className="space-y-4">
           <Card variant="ghost" className="p-4">
             {!selectedNode ? (
-              <div className="space-y-2">
+              <div className="space-y-3">
                 <h2 className="text-xs font-semibold uppercase tracking-wider text-text-tertiary">
-                  Node Inspector
+                  Desk Tree Inspector
                 </h2>
                 <p className="text-xs leading-relaxed text-text-secondary">
-                  Select a node on the canvas to inspect its upstream
-                  prerequisites (<strong className="text-text-primary">Read first</strong>)
-                  and downstream notes (<strong className="text-text-primary">Unlocks</strong>).
+                  Every note follows your exact Desk structure:{" "}
+                  <strong className="text-text-primary">
+                    @{initialGraph.username} → Category → Book → Chapter
+                  </strong>
+                  . Click any node in 3D or 2D to zoom into its branch and see
+                  connected prerequisites.
                 </p>
+                <div className="space-y-1 border-t border-border-subtle pt-3">
+                  <div className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                    Jump to Category
+                  </div>
+                  <ul className="space-y-1">
+                    {tree.categories.map((c) => (
+                      <li key={c.slug}>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedKey(`cat:${c.slug}`)}
+                          className="flex w-full items-center justify-between gap-2 rounded-sm bg-surface-0 px-2 py-1.5 text-left text-xs text-text-primary hover:bg-surface-2"
+                        >
+                          <span className="flex items-center gap-2 truncate">
+                            <span
+                              className="h-2 w-2 shrink-0 rounded-full"
+                              style={{ backgroundColor: c.color }}
+                            />
+                            <span className="truncate">{c.name}</span>
+                          </span>
+                          <span className="font-mono text-[10px] text-text-tertiary">
+                            {c.count}
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </div>
             ) : (
               <div className="space-y-4">
+                {/* Structural Breadcrumb straight from @username Root */}
+                {highlight && highlight.breadcrumb.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 text-[11px] text-text-tertiary">
+                    {highlight.breadcrumb.map((b, idx) => (
+                      <span
+                        key={b.key}
+                        className="inline-flex items-center gap-1"
+                      >
+                        {idx > 0 && <ChevronRight className="h-3 w-3" />}
+                        <button
+                          type="button"
+                          onClick={() => setSelectedKey(b.key)}
+                          className={`hover:text-accent hover:underline ${
+                            b.key === selectedNode.key
+                              ? "font-semibold text-text-primary"
+                              : ""
+                          }`}
+                        >
+                          {b.title}
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 <div className="space-y-1.5">
                   <div className="flex items-start justify-between gap-2">
-                    <h2 className="text-sm font-semibold text-text-primary">
-                      {selectedNode.title}
+                    <h2 className="flex items-center gap-2 text-sm font-semibold text-text-primary">
+                      <span
+                        className="h-2.5 w-2.5 shrink-0 rounded-full"
+                        style={{ backgroundColor: selectedNode.color }}
+                      />
+                      <span>{selectedNode.title}</span>
                     </h2>
-                    <Badge
-                      variant={
-                        selectedNode.status === "missing"
-                          ? "warning"
-                          : selectedNode.visibility === "private"
-                          ? "outline"
-                          : "success"
-                      }
-                      size="sm"
-                    >
-                      {selectedNode.status === "missing"
-                        ? "Missing"
-                        : selectedNode.visibility}
+                    <Badge variant="outline" size="sm">
+                      {selectedNode.kind}
                     </Badge>
                   </div>
-
-                  {selectedNode.book_title && (
-                    <p className="flex items-center gap-1.5 text-xs text-text-secondary">
-                      <BookOpen className="h-3.5 w-3.5 text-accent" />
-                      {selectedNode.book_title}
-                    </p>
-                  )}
-
-                  {selectedNode.tags.length > 0 && (
-                    <div className="flex flex-wrap gap-1 pt-1">
-                      {selectedNode.tags.map((t) => (
-                        <span
-                          key={t}
-                          className="rounded-sm bg-surface-0 px-1.5 py-0.5 font-mono text-[10px] text-text-secondary"
-                        >
-                          #{t}
-                        </span>
-                      ))}
-                    </div>
-                  )}
+                  <p className="text-xs text-text-secondary">
+                    {selectedNode.subtitle}
+                  </p>
                 </div>
 
-                {selectedNode.status === "ok" &&
-                  selectedNode.slug &&
-                  selectedNode.author_username && (
-                    <Button asChild size="sm" variant="primary" className="w-full">
+                {/* Action button depending on kind */}
+                {selectedNode.kind === "note" &&
+                  selectedNode.noteData?.slug &&
+                  selectedNode.authorUsername && (
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="primary"
+                      className="w-full"
+                    >
                       <Link
-                        href={`/u/${selectedNode.author_username}/${selectedNode.slug}`}
+                        href={`/u/${selectedNode.authorUsername}/${selectedNode.noteData.slug}`}
                         className="hover:no-underline"
                       >
                         <ExternalLink className="h-3.5 w-3.5" />
@@ -679,10 +996,31 @@ export default function KnowledgeGraphView({
                     </Button>
                   )}
 
-                {selectedNode.status === "missing" && initialGraph.is_self && (
+                {selectedNode.kind === "book" &&
+                  selectedNode.bookSlug &&
+                  selectedNode.authorUsername && (
+                    <Button
+                      asChild
+                      size="sm"
+                      variant="primary"
+                      className="w-full"
+                    >
+                      <Link
+                        href={`/u/${selectedNode.authorUsername}/books/${selectedNode.bookSlug}`}
+                        className="hover:no-underline"
+                      >
+                        <BookOpen className="h-3.5 w-3.5" />
+                        Open book
+                      </Link>
+                    </Button>
+                  )}
+
+                {selectedNode.kind === "missing" && initialGraph.is_self && (
                   <Button asChild size="sm" variant="primary" className="w-full">
                     <Link
-                      href={`/new?title=${encodeURIComponent(selectedNode.title)}`}
+                      href={`/new?title=${encodeURIComponent(
+                        selectedNode.title,
+                      )}`}
                       className="hover:no-underline"
                     >
                       <Plus className="h-3.5 w-3.5" />
@@ -691,72 +1029,108 @@ export default function KnowledgeGraphView({
                   </Button>
                 )}
 
-                {selectedNode.has_missing_links && (
+                {selectedNode.noteData?.has_missing_links && (
                   <p className="flex items-center gap-1.5 rounded-sm border border-status-warning/30 bg-surface-0 px-2.5 py-1.5 text-xs text-status-warning">
                     <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
                     Contains unresolved wikilinks
                   </p>
                 )}
 
-                {/* Upstream prerequisites */}
-                <div className="space-y-1.5 border-t border-border-subtle pt-3">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
-                    Read first ({highlight?.upstream.size || 0})
-                  </h3>
-                  {!highlight || highlight.upstream.size === 0 ? (
-                    <p className="text-xs text-text-tertiary">
-                      Foundational concept (no prerequisites).
-                    </p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {Array.from(highlight.upstream).map((k) => {
-                        const n = layout.posMap.get(k);
-                        if (!n) return null;
+                {/* Direct Children inside Hierarchy (for Desk / Category / Book) */}
+                {selectedNode.childrenKeys.length > 0 && (
+                  <div className="space-y-1.5 border-t border-border-subtle pt-3">
+                    <h3 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                      <Folder className="h-3 w-3" />
+                      Contains ({selectedNode.childrenKeys.length})
+                    </h3>
+                    <ul className="max-h-48 space-y-1 overflow-y-auto">
+                      {selectedNode.childrenKeys.map((ck) => {
+                        const child = tree.nodeMap.get(ck);
+                        if (!child) return null;
                         return (
-                          <li key={k}>
+                          <li key={ck}>
                             <button
                               type="button"
-                              onClick={() => setSelectedKey(k)}
-                              className="w-full truncate rounded-sm bg-surface-0 px-2 py-1 text-left text-xs text-accent hover:bg-surface-2"
+                              onClick={() => setSelectedKey(ck)}
+                              className="flex w-full items-center justify-between gap-2 rounded-sm bg-surface-0 px-2 py-1 text-left text-xs text-text-primary hover:bg-surface-2"
                             >
-                              {n.title}
+                              <span className="truncate">{child.title}</span>
+                              <span className="shrink-0 font-mono text-[10px] text-text-tertiary">
+                                {child.kind === "note"
+                                  ? child.subtitle.split(" · ")[0]
+                                  : child.count}
+                              </span>
                             </button>
                           </li>
                         );
                       })}
                     </ul>
-                  )}
-                </div>
+                  </div>
+                )}
 
-                {/* Downstream dependents */}
-                <div className="space-y-1.5 border-t border-border-subtle pt-3">
-                  <h3 className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
-                    Unlocks ({highlight?.downstream.size || 0})
-                  </h3>
-                  {!highlight || highlight.downstream.size === 0 ? (
-                    <p className="text-xs text-text-tertiary">
-                      No downstream notes depend on this yet.
-                    </p>
-                  ) : (
-                    <ul className="space-y-1">
-                      {Array.from(highlight.downstream).map((k) => {
-                        const n = layout.posMap.get(k);
-                        if (!n) return null;
-                        return (
-                          <li key={k}>
-                            <button
-                              type="button"
-                              onClick={() => setSelectedKey(k)}
-                              className="w-full truncate rounded-sm bg-surface-0 px-2 py-1 text-left text-xs text-text-primary hover:bg-surface-2"
-                            >
-                              {n.title}
-                            </button>
-                          </li>
-                        );
-                      })}
-                    </ul>
-                  )}
-                </div>
+                {/* Wikilink Prerequisites & Dependents (when a Note is selected) */}
+                {selectedNode.kind === "note" && (
+                  <>
+                    <div className="space-y-1.5 border-t border-border-subtle pt-3">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                        Prerequisites — Read first (
+                        {highlight?.upstreamNotes.size || 0})
+                      </h3>
+                      {!highlight || highlight.upstreamNotes.size === 0 ? (
+                        <p className="text-xs text-text-tertiary">
+                          No prerequisite wikilinks.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {Array.from(highlight.upstreamNotes).map((k) => {
+                            const n = tree.nodeMap.get(k);
+                            if (!n) return null;
+                            return (
+                              <li key={k}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedKey(k)}
+                                  className="w-full truncate rounded-sm bg-surface-0 px-2 py-1 text-left text-xs text-accent hover:bg-surface-2"
+                                >
+                                  {n.title}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5 border-t border-border-subtle pt-3">
+                      <h3 className="text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                        Unlocks ({highlight?.downstreamNotes.size || 0})
+                      </h3>
+                      {!highlight || highlight.downstreamNotes.size === 0 ? (
+                        <p className="text-xs text-text-tertiary">
+                          No notes list this as a prerequisite yet.
+                        </p>
+                      ) : (
+                        <ul className="space-y-1">
+                          {Array.from(highlight.downstreamNotes).map((k) => {
+                            const n = tree.nodeMap.get(k);
+                            if (!n) return null;
+                            return (
+                              <li key={k}>
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedKey(k)}
+                                  className="w-full truncate rounded-sm bg-surface-0 px-2 py-1 text-left text-xs text-text-primary hover:bg-surface-2"
+                                >
+                                  {n.title}
+                                </button>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      )}
+                    </div>
+                  </>
+                )}
               </div>
             )}
           </Card>

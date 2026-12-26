@@ -8,6 +8,8 @@ class GraphBookFacet(BaseModel):
     id: int
     title: str
     slug: str
+    category_name: str | None = None
+    category_slug: str | None = None
 
 
 class GraphNodeOut(BaseModel):
@@ -19,6 +21,9 @@ class GraphNodeOut(BaseModel):
     book_id: int | None = None
     book_title: str | None = None
     book_slug: str | None = None
+    category_name: str | None = None
+    category_slug: str | None = None
+    sequence: int = 1
     visibility: str
     is_published: bool = False
     tags: list[str] = []

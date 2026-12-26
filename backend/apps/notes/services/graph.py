@@ -77,7 +77,7 @@ def build_user_knowledge_graph(
     base_qs = (
         Note.objects.filter(visible_notes_q(viewer))
         .filter(author=target_user)
-        .select_related("book")
+        .select_related("book", "book__category")
         .prefetch_related("tags")
         .defer("content_md", "content_html")
     )
@@ -101,11 +101,18 @@ def build_user_knowledge_graph(
     for note in notes:
         tag_names = [t.name for t in note.tags.all()]
         tags_set.update(tag_names)
+        cat_name = None
+        cat_slug = None
         if note.book_id and note.book:
+            if note.book.category_id and note.book.category:
+                cat_name = note.book.category.name
+                cat_slug = note.book.category.slug
             books_map[note.book.slug] = {
                 "id": note.book.id,
                 "title": note.book.title,
                 "slug": note.book.slug,
+                "category_name": cat_name,
+                "category_slug": cat_slug,
             }
         key = f"note:{note.id}"
         nodes_map[key] = {
@@ -117,6 +124,9 @@ def build_user_knowledge_graph(
             "book_id": note.book_id,
             "book_title": note.book.title if note.book else None,
             "book_slug": note.book.slug if note.book else None,
+            "category_name": cat_name,
+            "category_slug": cat_slug,
+            "sequence": note.sequence,
             "visibility": note.visibility,
             "is_published": note.is_published,
             "tags": tag_names,
@@ -132,7 +142,7 @@ def build_user_knowledge_graph(
     links = (
         list(
             NoteLink.objects.filter(source_id__in=note_ids)
-            .select_related("target", "target__author", "target__book")
+            .select_related("target", "target__author", "target__book", "target__book__category")
             .order_by("id")
         )
         if note_ids
@@ -179,6 +189,9 @@ def build_user_knowledge_graph(
                     "book_id": None,
                     "book_title": None,
                     "book_slug": None,
+                    "category_name": None,
+                    "category_slug": None,
+                    "sequence": 0,
                     "visibility": "missing",
                     "is_published": False,
                     "tags": [],
@@ -208,6 +221,17 @@ def build_user_knowledge_graph(
                     "book_id": nl.target.book_id,
                     "book_title": nl.target.book.title if nl.target.book else None,
                     "book_slug": nl.target.book.slug if nl.target.book else None,
+                    "category_name": (
+                        nl.target.book.category.name
+                        if nl.target.book_id and nl.target.book and nl.target.book.category_id
+                        else None
+                    ),
+                    "category_slug": (
+                        nl.target.book.category.slug
+                        if nl.target.book_id and nl.target.book and nl.target.book.category_id
+                        else None
+                    ),
+                    "sequence": nl.target.sequence,
                     "visibility": nl.target.visibility,
                     "is_published": nl.target.is_published,
                     "tags": [],
@@ -234,6 +258,9 @@ def build_user_knowledge_graph(
                     "book_id": None,
                     "book_title": None,
                     "book_slug": None,
+                    "category_name": None,
+                    "category_slug": None,
+                    "sequence": 0,
                     "visibility": "private",
                     "is_published": False,
                     "tags": [],

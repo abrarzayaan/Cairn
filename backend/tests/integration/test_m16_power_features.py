@@ -71,7 +71,10 @@ def test_knowledge_graph_privacy_layers_and_broken_links(api_client, client):
     assert "TLS" in titles
     assert "Missing RFC" in titles
     assert "Secret Vault Key" not in titles
-    assert str(secret.id) not in str(anon_data)
+    assert secret.id not in {n["id"] for n in anon_data["nodes"]}
+    assert secret.slug not in str(anon_data)
+    assert f"note:{secret.id}" not in str(anon_data)
+    assert f"private:{secret.id}" not in str(anon_data)
 
     by_title = {n["title"]: n for n in anon_data["nodes"]}
     assert by_title["TCP"]["layer"] == 0

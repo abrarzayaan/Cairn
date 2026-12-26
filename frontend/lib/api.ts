@@ -833,6 +833,8 @@ export interface GraphBookFacet {
   id: number;
   title: string;
   slug: string;
+  category_name?: string | null;
+  category_slug?: string | null;
 }
 
 export interface GraphNode {
@@ -844,6 +846,9 @@ export interface GraphNode {
   book_id: number | null;
   book_title: string | null;
   book_slug: string | null;
+  category_name?: string | null;
+  category_slug?: string | null;
+  sequence?: number;
   visibility: string;
   is_published: boolean;
   tags: string[];
