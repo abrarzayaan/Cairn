@@ -738,4 +738,34 @@ export async function fetchAsciiAvatar(
   }
 }
 
+export interface SuggestedLink {
+  id: number;
+  title: string;
+  slug: string;
+  link_type: "prereq" | "related" | "deep" | string;
+  visibility: string;
+  score: number;
+  source: "hybrid" | "semantic" | "keyword" | string;
+}
+
+export async function suggestLinksForDraft(payload: {
+  title: string;
+  content_md: string;
+  exclude_note_id?: number | null;
+  limit?: number;
+}): Promise<SuggestedLink[]> {
+  const csrf = await ensureCsrfToken();
+  const res = await fetch("/api/v1/notes/suggest-links", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-CSRFToken": csrf,
+    },
+    credentials: "include",
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) return [];
+  return await res.json();
+}
+
 

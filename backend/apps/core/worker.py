@@ -152,6 +152,53 @@ async def job_prune_maintenance(ctx: dict[str, Any]) -> dict[str, int]:
         raise
 
 
+async def job_generate_note_embeddings(ctx: dict[str, Any], note_id: int) -> int:
+    """ARQ task: generate/refresh vector embeddings for a single note asynchronously."""
+    from apps.search.embeddings import sync_note_embeddings
+
+    job_try = int(ctx.get("job_try", 1))
+    try:
+        return await asyncio.to_thread(sync_note_embeddings, note_id)
+    except Exception as exc:
+        if job_try >= JOB_MAX_TRIES:
+            _log_dead_letter("job_generate_note_embeddings", job_try, exc)
+        raise
+
+
+def enqueue_note_embedding(note_id: int) -> None:
+    """Best-effort enqueue of async embedding generation (never slows or fails note save)."""
+    from apps.search.embeddings import get_embedding_provider
+
+    if get_embedding_provider() in ("", "disabled", "none"):
+        return
+    redis_url = os.environ.get("REDIS_URL", "").strip()
+    if not redis_url or os.environ.get("ENABLE_ARQ_WORKER", "0") != "1":
+        return
+
+    try:
+        from arq import create_pool
+        from arq.connections import RedisSettings
+
+        async def _enqueue():
+            pool = await create_pool(RedisSettings.from_dsn(redis_url))
+            try:
+                await pool.enqueue_job("job_generate_note_embeddings", note_id)
+            finally:
+                await pool.close()
+
+        asyncio.run(_enqueue())
+    except Exception as exc:
+        logger.warning(
+            json.dumps(
+                {
+                    "event": "arq_embedding_enqueue_skipped",
+                    "note_id": note_id,
+                    "error_type": type(exc).__name__,
+                }
+            )
+        )
+
+
 def create_export_job(user_id: int) -> dict[str, Any]:
     """Create an export job: enqueue onto ARQ when Redis worker queue is active, else run inline."""
     job_id = uuid.uuid4().hex
@@ -208,6 +255,7 @@ def build_worker_settings():
             job_check_references_health,
             job_generate_export_zip,
             job_prune_maintenance,
+            job_generate_note_embeddings,
         ]
         cron_jobs = [
             cron(job_check_references_health, minute={0, 30}),

@@ -360,6 +360,9 @@ def create_note(
         sync_user_counters(author.id)
 
     invalidate_public_discovery_caches()
+    from apps.core.worker import enqueue_note_embedding
+
+    enqueue_note_embedding(note.id)
     return note
 
 
@@ -503,6 +506,10 @@ def update_note(
         sync_user_counters(author.id)
 
     invalidate_public_discovery_caches()
+    if title is not None or content_md is not None or tags is not None:
+        from apps.core.worker import enqueue_note_embedding
+
+        enqueue_note_embedding(note.id)
     return note
 
 

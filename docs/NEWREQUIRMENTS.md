@@ -270,11 +270,11 @@ Follows `TASK.md` discipline—each milestone finishes with passing tests and a 
 ---
 
 ### M14. Hybrid Semantic Search (`pgvector`) & Smart Prerequisite Suggester
-- [ ] T14.1 Enable `pgvector` extension + `NoteChunkEmbedding` model (HNSW index, `content_hash`)
-- [ ] T14.2 Pluggable privacy-first embedding provider (`local` FastEmbed/ONNX default, optional `ollama`/`gemini`/`openai`)
-- [ ] T14.3 Async embedding generation job triggered on note create/update + `rebuild_derived_data --embeddings`
-- [ ] T14.4 Hybrid Search (FTS + Trigram + `pgvector` cosine via Reciprocal Rank Fusion) respecting `published_notes_q` / `author=viewer`
-- [ ] T14.5 Editor "Suggested Prerequisites" panel (`POST /api/v1/notes/suggest-links`) with one-click `[[prereq:...]]` insertion
+- [x] T14.1 Enable `pgvector` extension + `NoteChunkEmbedding` model (HNSW index, `content_hash`)
+- [x] T14.2 Pluggable privacy-first embedding provider (`local` FastEmbed/ONNX default, optional `ollama`/`gemini`/`openai`)
+- [x] T14.3 Async embedding generation job triggered on note create/update + `rebuild_derived_data --embeddings`
+- [x] T14.4 Hybrid Search (FTS + Trigram + `pgvector` cosine via Reciprocal Rank Fusion) respecting `published_notes_q` / `author=viewer`
+- [x] T14.5 Editor "Suggested Prerequisites" panel (`POST /api/v1/notes/suggest-links`) with one-click `[[prereq:...]]` insertion
 
 **Done when:** Conceptual queries match semantically relevant notes without exact keywords, private notes never leak across users, and editor suggests accurate prerequisites.
 

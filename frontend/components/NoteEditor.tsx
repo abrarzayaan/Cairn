@@ -67,6 +67,8 @@ import {
   ReferenceType,
   renderMarkdownPreview,
   RenderLink,
+  SuggestedLink,
+  suggestLinksForDraft,
   updateNote,
 } from "@/lib/api";
 
@@ -143,6 +145,8 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
   const [previewLoading, setPreviewLoading] = useState(false);
 
   const [linksFound, setLinksFound] = useState<RenderLink[]>([]);
+  const [suggestedLinks, setSuggestedLinks] = useState<SuggestedLink[]>([]);
+  const [suggestLoading, setSuggestLoading] = useState(false);
   const [references, setReferences] = useState<NoteReferenceInput[]>([]);
   const [refUrl, setRefUrl] = useState("");
   const [refTitle, setRefTitle] = useState("");
@@ -593,6 +597,33 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to delete note.");
     }
+  };
+
+  const handleRefreshSuggestions = useCallback(async () => {
+    setSuggestLoading(true);
+    try {
+      const items = await suggestLinksForDraft({
+        title: title.trim(),
+        content_md: contentMd,
+        exclude_note_id: noteId,
+        limit: 5,
+      });
+      setSuggestedLinks(items);
+    } catch {
+      // Ignore transient errors
+    } finally {
+      setSuggestLoading(false);
+    }
+  }, [title, contentMd, noteId]);
+
+  const handleInsertSuggestedLink = (item: SuggestedLink) => {
+    const snippet =
+      item.link_type === "prereq"
+        ? `[[prereq:${item.title}]]`
+        : `[[${item.title}]]`;
+    editorRef.current?.insertSnippet(snippet, 0);
+    setSuggestedLinks((prev) => prev.filter((s) => s.id !== item.id));
+    setDirty(true);
   };
 
   const handleOpenRevision = async (revId: number) => {
@@ -1117,6 +1148,49 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
                     <p key={i}>{w}</p>
                   ))}
                 </div>
+              )}
+            </Card>
+
+            <Card variant="ghost" className="p-4">
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <h2 className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-text-tertiary">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Suggested Links
+                </h2>
+                <button
+                  type="button"
+                  onClick={handleRefreshSuggestions}
+                  disabled={suggestLoading}
+                  className="text-[11px] font-medium text-accent hover:underline disabled:opacity-50"
+                >
+                  {suggestLoading ? "Checking..." : "Suggest"}
+                </button>
+              </div>
+              {suggestedLinks.length === 0 ? (
+                <p className="text-xs text-text-tertiary">
+                  Click <span className="font-medium text-text-primary">Suggest</span>{" "}
+                  to discover related notes on your desk.
+                </p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {suggestedLinks.map((item) => (
+                    <li key={item.id}>
+                      <button
+                        type="button"
+                        onClick={() => handleInsertSuggestedLink(item)}
+                        className="flex w-full items-center justify-between gap-2 rounded-sm border border-border-subtle bg-surface-0 px-2.5 py-1.5 text-left text-xs transition-colors hover:border-border-strong hover:bg-surface-2"
+                      >
+                        <span className="truncate font-medium text-text-primary">
+                          + {item.link_type === "prereq" ? "prereq:" : ""}
+                          {item.title}
+                        </span>
+                        <Badge variant="outline" size="sm">
+                          {item.source}
+                        </Badge>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
               )}
             </Card>
 

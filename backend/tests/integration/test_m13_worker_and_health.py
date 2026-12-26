@@ -216,5 +216,11 @@ def test_prune_maintenance_and_worker_settings():
     assert NoteRevision.objects.filter(note=note).count() == 2
 
     worker_cls = build_worker_settings()
-    assert len(worker_cls.functions) == 3
+    fn_names = {fn.__name__ for fn in worker_cls.functions}
+    assert {
+        "job_check_references_health",
+        "job_generate_export_zip",
+        "job_prune_maintenance",
+        "job_generate_note_embeddings",
+    }.issubset(fn_names)
     assert len(worker_cls.cron_jobs) == 2

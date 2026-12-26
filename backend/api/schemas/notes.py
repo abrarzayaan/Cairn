@@ -230,3 +230,20 @@ class NoteRevisionDetail(BaseModel):
     id: int
     content_md: str
     created_at: datetime
+
+
+class SuggestLinksIn(BaseModel):
+    title: str = Field(default="", max_length=120)
+    content_md: str = Field(default="", max_length=100000)
+    exclude_note_id: int | None = None
+    limit: int = Field(default=5, ge=1, le=10)
+
+
+class SuggestedLinkOut(BaseModel):
+    id: int
+    title: str
+    slug: str
+    link_type: str = "related"
+    visibility: str = "private"
+    score: float = 0.0
+    source: str = "keyword"

@@ -357,6 +357,38 @@ class SlugHistory(models.Model):
         return f"{self.author.username}/{self.old_slug} -> {self.note.slug}"
 
 
+class NoteChunkEmbedding(models.Model):
+    """Chunked vector embedding for hybrid semantic search (pgvector HNSW on Postgres)."""
+
+    note = models.ForeignKey(
+        Note,
+        on_delete=models.CASCADE,
+        related_name="embeddings",
+    )
+    chunk_index = models.PositiveSmallIntegerField(default=0)
+    content_hash = models.CharField(max_length=64)
+    provider = models.CharField(max_length=32, default="disabled")
+    embedding_json = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = "note_chunk_embeddings"
+        ordering = ["note_id", "chunk_index"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["note", "chunk_index"],
+                name="note_chunk_emb_note_idx_unique",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["note", "content_hash"], name="note_chunk_emb_hash_idx"),
+        ]
+
+    def __str__(self):
+        return f"Embedding {self.note_id}#{self.chunk_index} ({self.provider})"
+
+
 class NoteReference(models.Model):
     TYPE_CHOICES = [
         ("video", "Video"),

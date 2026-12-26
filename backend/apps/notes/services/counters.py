@@ -86,15 +86,17 @@ def rebuild_derived_data(
     counters: bool = True,
     links: bool = False,
     html: bool = False,
+    embeddings: bool = False,
 ) -> dict[str, int]:
     """Rebuild derived columns and counters across the database (per RULES.md section 6)."""
     from apps.notes.markdown import render_markdown
     from apps.notes.services.links import sync_note_links
     from apps.notes.services.notes import _extract_summary
+    from apps.search.embeddings import sync_note_embeddings
 
-    stats = {"notes": 0, "books": 0, "users": 0}
+    stats = {"notes": 0, "books": 0, "users": 0, "embeddings": 0}
 
-    if html or links or search_vectors:
+    if html or links or search_vectors or embeddings:
         qs = Note.objects.prefetch_related("tags").order_by("id")
         for note in qs.iterator(chunk_size=200):
             tag_names = [t.name for t in note.tags.all()]
@@ -111,6 +113,8 @@ def rebuild_derived_data(
                         sync_note_links(note, extracted_links)
             if search_vectors:
                 update_note_search_vector(note, tag_names=tag_names)
+            if embeddings:
+                stats["embeddings"] += sync_note_embeddings(note.id)
             stats["notes"] += 1
 
     if counters:

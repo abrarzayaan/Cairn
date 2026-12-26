@@ -25,6 +25,7 @@ from apps.notes.services.notes import (
     visible_books_q,
     visible_notes_q,
 )
+from apps.search.embeddings import chunk_note_text, embed_texts, search_similar_note_ids
 from config.db_router import using_replica
 
 
@@ -501,8 +502,15 @@ def search_notes(
             .annotate(score=F("rank") * 2 + F("sim"))
             .order_by("-score", "-updated_at", "-id")
         )
-        total = pg_qs.count()
-        items = list(pg_qs[offset : offset + limit])
+        kw_ids = list(pg_qs.values_list("id", flat=True)[:100])
+        hybrid_total, hybrid_items = _merge_hybrid_results(
+            qs, kw_ids, query_text, limit=limit, offset=offset
+        )
+        if hybrid_items:
+            total, items = hybrid_total, hybrid_items
+        else:
+            total = pg_qs.count()
+            items = list(pg_qs[offset : offset + limit])
         hidden_map = _batch_hidden_wikilink_refs(items, viewer)
         return {
             "total": total,
@@ -525,8 +533,15 @@ def search_notes(
             scored.append((score, note.updated_at.timestamp(), note))
 
     scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
-    total = len(scored)
-    page_items = [row[2] for row in scored[offset : offset + limit]]
+    kw_ids = [row[2].id for row in scored[:100]]
+    hybrid_total, hybrid_items = _merge_hybrid_results(
+        qs, kw_ids, query_text, limit=limit, offset=offset
+    )
+    if hybrid_items:
+        total, page_items = hybrid_total, hybrid_items
+    else:
+        total = len(scored)
+        page_items = [row[2] for row in scored[offset : offset + limit]]
     hidden_map = _batch_hidden_wikilink_refs(page_items, viewer)
 
     return {
@@ -541,6 +556,185 @@ def search_notes(
         "categories": categories_out,
         "users": users_out,
     }
+
+
+def reciprocal_rank_fusion(ranked_lists: list[list[int]], *, k: int = 60) -> list[tuple[int, float]]:
+    """Combine multiple ranked note-ID lists via Reciprocal Rank Fusion (RRF)."""
+    scores: dict[int, float] = defaultdict(float)
+    for id_list in ranked_lists:
+        seen_in_list: set[int] = set()
+        for rank_idx, item_id in enumerate(id_list, start=1):
+            if item_id in seen_in_list:
+                continue
+            seen_in_list.add(item_id)
+            scores[item_id] += 1.0 / (k + rank_idx)
+    return sorted(scores.items(), key=lambda pair: pair[1], reverse=True)
+
+
+def _merge_hybrid_results(
+    base_qs,
+    keyword_ids: list[int],
+    query_text: str,
+    *,
+    limit: int,
+    offset: int,
+) -> tuple[int, list[Note]]:
+    """Fuse keyword IDs with semantic vector matches strictly scoped to `base_qs`."""
+    embedded = embed_texts([query_text])
+    if not embedded:
+        return len(keyword_ids), []
+    _, vectors = embedded
+    if not vectors:
+        return len(keyword_ids), []
+
+    semantic_ids = search_similar_note_ids(vectors[0], base_qs, limit=40)
+    if not semantic_ids:
+        return len(keyword_ids), []
+
+    fused = reciprocal_rank_fusion([keyword_ids, semantic_ids], k=60)
+    fused_ids = [nid for nid, _ in fused]
+    total = len(fused_ids)
+    page_ids = fused_ids[offset : offset + limit]
+    if not page_ids:
+        return total, []
+
+    notes_by_id = {n.id: n for n in base_qs.filter(id__in=page_ids)}
+    ordered_notes = [notes_by_id[nid] for nid in page_ids if nid in notes_by_id]
+    return total, ordered_notes
+
+
+_STOPWORDS = frozenset(
+    {
+        "the", "and", "for", "with", "that", "this", "from", "are", "was", "were",
+        "have", "has", "had", "not", "but", "into", "your", "you", "can", "will",
+        "about", "what", "when", "where", "how", "why", "use", "using", "used",
+    }
+)
+
+
+def _extract_keywords(text: str) -> set[str]:
+    return {
+        tok
+        for tok in re.findall(r"[a-z0-9][a-z0-9_-]{2,}", (text or "").lower())
+        if tok not in _STOPWORDS
+    }
+
+
+def suggest_links_for_draft(
+    viewer,
+    *,
+    title: str = "",
+    content_md: str = "",
+    exclude_note_id: int | None = None,
+    limit: int = 5,
+) -> list[dict]:
+    """Suggest relevant own notes to link as [[prereq:...]] or [[...]] (zero cross-user leakage)."""
+    if not (viewer and getattr(viewer, "is_authenticated", False)):
+        return []
+
+    limit = max(1, min(limit, 10))
+    already_linked = {
+        m.group(1).strip().lower()
+        for m in _WIKILINK_RE.finditer(content_md or "")
+    }
+    own_qs = (
+        Note.objects.filter(author=viewer)
+        .prefetch_related("tags")
+        .defer("content_html")
+        .order_by("-updated_at", "-id")
+    )
+    if exclude_note_id is not None:
+        own_qs = own_qs.exclude(pk=exclude_note_id)
+
+    # 1. Semantic ranking when embedding provider is active
+    semantic_ids: list[int] = []
+    draft_chunks = chunk_note_text(title, [], content_md)
+    if draft_chunks:
+        embedded = embed_texts([draft_chunks[0]])
+        if embedded and embedded[1]:
+            semantic_ids = search_similar_note_ids(
+                embedded[1][0],
+                own_qs,
+                limit=20,
+                min_similarity=0.2,
+            )
+
+    # 2. Keyword + tag overlap ranking (always works offline with zero AI keys)
+    draft_kw = _extract_keywords(f"{title} {content_md}")
+    candidates = list(own_qs[:150])
+    cand_by_id = {n.id: n for n in candidates}
+    if semantic_ids:
+        missing_ids = [nid for nid in semantic_ids if nid not in cand_by_id]
+        if missing_ids:
+            for extra in own_qs.filter(id__in=missing_ids):
+                cand_by_id[extra.id] = extra
+                candidates.append(extra)
+
+    kw_scored: list[tuple[float, int]] = []
+    for cand in candidates:
+        if (
+            cand.title.strip().lower() in already_linked
+            or cand.slug.strip().lower() in already_linked
+        ):
+            continue
+        if title.strip() and cand.title.strip().lower() == title.strip().lower():
+            continue
+
+        cand_title_kw = _extract_keywords(cand.title)
+        cand_tag_kw = {t.name.lower() for t in cand.tags.all()}
+        cand_body_kw = _extract_keywords(cand.summary or cand.content_md[:400])
+
+        score = (
+            len(draft_kw & cand_title_kw) * 3.0
+            + len(draft_kw & cand_tag_kw) * 2.5
+            + len(draft_kw & cand_body_kw) * 1.0
+        )
+        if score > 0:
+            kw_scored.append((score, cand.id))
+
+    kw_scored.sort(key=lambda row: row[0], reverse=True)
+    kw_ids = [nid for _, nid in kw_scored[:20]]
+
+    # Filter semantic_ids for already-linked notes before fusion
+    filtered_sem = [
+        nid
+        for nid in semantic_ids
+        if nid in cand_by_id
+        and cand_by_id[nid].title.strip().lower() not in already_linked
+        and cand_by_id[nid].slug.strip().lower() not in already_linked
+    ]
+
+    if filtered_sem and kw_ids:
+        fused = reciprocal_rank_fusion([filtered_sem, kw_ids], k=60)
+        ordered_ids = [nid for nid, _ in fused]
+        score_map = dict(fused)
+        source = "hybrid"
+    elif filtered_sem:
+        ordered_ids = filtered_sem
+        score_map = {nid: round(1.0 / (60 + i), 4) for i, nid in enumerate(filtered_sem, start=1)}
+        source = "semantic"
+    else:
+        ordered_ids = kw_ids
+        score_map = {nid: round(s, 3) for s, nid in kw_scored}
+        source = "keyword"
+
+    results: list[dict] = []
+    for nid in ordered_ids[:limit]:
+        note = cand_by_id[nid]
+        # Suggest prereq when candidate has fewer prerequisites (foundational note)
+        link_type = "prereq" if note.prereq_count == 0 else "related"
+        results.append(
+            {
+                "id": note.id,
+                "title": note.title,
+                "slug": note.slug,
+                "link_type": link_type,
+                "visibility": note.visibility,
+                "score": round(float(score_map.get(nid, 0.0)), 4),
+                "source": source,
+            }
+        )
+    return results
 
 
 def _serialize_workspace_note(

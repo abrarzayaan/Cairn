@@ -3,7 +3,7 @@ from django.db.models import Q
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 
 from api.deps import get_current_user, require_user, verify_csrf
-from api.rate_limit import write_rate_limiter
+from api.rate_limit import render_rate_limiter, write_rate_limiter
 from api.routers.books import serialize_book_summary, serialize_chapter_ref
 from api.schemas.notes import (
     BacklinkItem,
@@ -20,6 +20,8 @@ from api.schemas.notes import (
     PathNodeOut,
     ReadingPathOut,
     RenderLinkOut,
+    SuggestedLinkOut,
+    SuggestLinksIn,
 )
 from apps.accounts.models import User
 from apps.notes.models import Note, NoteLink, NoteRevision
@@ -36,6 +38,7 @@ from apps.notes.services.notes import (
     visible_notes_q,
 )
 from apps.notes.services.paths import build_reading_path, get_direct_prerequisites
+from apps.search.services import suggest_links_for_draft
 
 router = APIRouter(prefix="/notes", tags=["notes"])
 
@@ -111,6 +114,24 @@ def _serialize_note(
         ],
         cycle_warnings=cycle_warnings,
     )
+
+
+@router.post("/suggest-links", response_model=list[SuggestedLinkOut])
+def suggest_links_endpoint(
+    data: SuggestLinksIn,
+    user: User = Depends(require_user),
+    _csrf: None = Depends(verify_csrf),
+):
+    """Suggest relevant own notes to link as [[prereq:...]] or [[...]] for the current draft."""
+    render_rate_limiter.check(f"suggest:{user.id}")
+    items = suggest_links_for_draft(
+        user,
+        title=data.title,
+        content_md=data.content_md,
+        exclude_note_id=data.exclude_note_id,
+        limit=data.limit,
+    )
+    return [SuggestedLinkOut(**item) for item in items]
 
 
 @router.get("/mine", response_model=list[NoteListItem])
