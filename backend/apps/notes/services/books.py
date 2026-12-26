@@ -4,6 +4,8 @@ from django.db.models import Count, Q
 from django.utils.text import slugify
 
 from apps.notes.models import Book, Category, Note, UserCategory
+from apps.notes.services.cache import invalidate_public_discovery_caches
+from apps.notes.services.counters import sync_book_counters, sync_user_counters
 from apps.notes.services.notes import visible_books_q, visible_notes_q
 
 PRESET_CATEGORIES = [
@@ -306,7 +308,7 @@ def create_book(
         raise ValidationError("You already have a book with this title.")
 
     slug = generate_unique_book_slug(author, clean_title, custom_slug=custom_slug)
-    return Book.objects.create(
+    book = Book.objects.create(
         author=author,
         category=category,
         title=clean_title,
@@ -315,6 +317,9 @@ def create_book(
         visibility=visibility,
         is_published=resolved_published,
     )
+    sync_user_counters(author.id)
+    invalidate_public_discovery_caches()
+    return book
 
 
 @transaction.atomic
@@ -375,13 +380,19 @@ def update_book(
         )
 
     book.save()
+    sync_book_counters(book.id)
+    sync_user_counters(author.id)
+    invalidate_public_discovery_caches()
     return book
 
 
 def delete_book(author, book_id: int) -> bool:
     """Delete an owned book (its chapters stay intact with book=None via SET_NULL)."""
-    book = Book.objects.get(id=book_id, author=author)
-    book.delete()
+    with transaction.atomic():
+        book = Book.objects.get(id=book_id, author=author)
+        book.delete()
+        sync_user_counters(author.id)
+    invalidate_public_discovery_caches()
     return True
 
 
@@ -402,6 +413,7 @@ def get_book_chapters(viewer, book: Book) -> list[Note]:
         .filter(book=book)
         .select_related("author")
         .prefetch_related("tags")
+        .defer("content_md", "content_html")
         .order_by("sequence", "created_at", "id")
     )
 

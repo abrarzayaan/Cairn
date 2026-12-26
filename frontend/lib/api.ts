@@ -197,6 +197,7 @@ export interface NoteOut {
   author_username: string;
   book: BookSummary | null;
   sequence: number;
+  version?: number;
   created_at: string;
   updated_at: string;
   links: RenderLink[];
@@ -486,6 +487,7 @@ export async function updateNote(
     book_id?: number | null;
     sequence?: number;
     references?: NoteReferenceInput[];
+    expected_version?: number;
   }
 ): Promise<NoteOut> {
   const csrf = await ensureCsrfToken();

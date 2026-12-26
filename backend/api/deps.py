@@ -1,4 +1,7 @@
-from django.contrib.sessions.backends.db import SessionStore
+from importlib import import_module
+
+from django.conf import settings
+from django.contrib.sessions.backends.db import SessionStore as DbSessionStore
 from django.middleware.csrf import (
     CSRF_TOKEN_LENGTH,
     _check_token_format,
@@ -10,11 +13,17 @@ from fastapi import Cookie, Depends, HTTPException, Request, status
 from apps.accounts.models import User
 
 
+def _get_session_store(session_key: str):
+    engine_mod = import_module(settings.SESSION_ENGINE)
+    store_cls = getattr(engine_mod, "SessionStore", DbSessionStore)
+    return store_cls(session_key=session_key)
+
+
 def get_current_user(sessionid: str | None = Cookie(None)) -> User | None:
     """Dependency that extracts the authenticated User from the Django sessionid cookie."""
     if not sessionid:
         return None
-    session = SessionStore(session_key=sessionid)
+    session = _get_session_store(sessionid)
     user_id = session.get("_auth_user_id")
     if not user_id:
         return None

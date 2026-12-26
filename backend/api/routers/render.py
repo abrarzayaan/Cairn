@@ -6,7 +6,7 @@ from api.schemas.notes import RenderIn, RenderLinkOut, RenderOut, TitleSuggestio
 from apps.accounts.models import User
 from apps.notes.markdown import render_markdown
 from apps.notes.models import Note
-from apps.notes.services.links import get_link_status
+from apps.notes.services.links import get_link_statuses
 
 router = APIRouter(tags=["render"])
 
@@ -20,13 +20,14 @@ def render_preview(
     """Render Markdown to sanitized HTML for live editor preview (rate limited)."""
     render_rate_limiter.check(f"render:{user.id}")
     html, links = render_markdown(data.content_md)
+    statuses = get_link_statuses(user, [ref for ref, _ in links])
     return RenderOut(
         html=html,
         links=[
             RenderLinkOut(
                 target_ref=ref,
                 link_type=ltype,
-                status=get_link_status(user, ref),
+                status=statuses.get(ref.strip(), "missing"),
             )
             for ref, ltype in links
         ],

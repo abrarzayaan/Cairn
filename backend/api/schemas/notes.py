@@ -111,6 +111,7 @@ class NoteUpdateIn(BaseModel):
     book_id: int | None = None
     sequence: int | None = Field(default=None, ge=1)
     references: list[NoteReferenceIn] | None = Field(default=None, max_length=20)
+    expected_version: int | None = Field(default=None, ge=1)
 
 
 class RenderLinkOut(BaseModel):
@@ -133,6 +134,7 @@ class NoteOut(BaseModel):
     author_username: str
     book: BookSummaryOut | None = None
     sequence: int = 1
+    version: int = 1
     created_at: datetime
     updated_at: datetime
     links: list[RenderLinkOut] = []

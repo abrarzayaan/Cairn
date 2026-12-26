@@ -1,3 +1,6 @@
+from functools import reduce
+from operator import or_
+
 from django.db import transaction
 from django.db.models import Q
 from selectolax.parser import HTMLParser
@@ -61,23 +64,134 @@ def get_link_status(viewer, target_ref: str) -> str:
     return "resolved"
 
 
+def get_link_statuses(viewer, target_refs: list[str]) -> dict[str, str]:
+    """Batch-resolve 'resolved' | 'private' | 'missing' statuses for a list of wikilink refs."""
+    cleaned_refs = [ref.strip() for ref in target_refs if ref and ref.strip()]
+    if not cleaned_refs:
+        return {}
+
+    own_refs: list[str] = []
+    cross_pairs: list[tuple[str, str, str]] = []
+    for ref in dict.fromkeys(cleaned_refs):
+        if "/" in ref:
+            username, slug = ref.split("/", 1)
+            username = username.strip()
+            slug = slug.strip()
+            if username and slug:
+                cross_pairs.append((ref, username, slug))
+        else:
+            own_refs.append(ref)
+
+    statuses: dict[str, str] = {}
+
+    if own_refs and viewer and getattr(viewer, "is_authenticated", False):
+        own_q = reduce(
+            or_,
+            [Q(title__iexact=r) | Q(slug__iexact=r) for r in own_refs],
+        )
+        own_notes = list(
+            Note.objects.filter(author=viewer)
+            .filter(own_q)
+            .only("id", "title", "slug", "visibility")
+        )
+        by_title = {n.title.lower(): n for n in own_notes}
+        by_slug = {n.slug.lower(): n for n in own_notes}
+        for ref in own_refs:
+            key = ref.lower()
+            target = by_title.get(key) or by_slug.get(key)
+            if target is None:
+                statuses[ref] = "missing"
+            elif target.visibility == "private":
+                statuses[ref] = "private"
+            else:
+                statuses[ref] = "resolved"
+
+    if cross_pairs:
+        cross_q = reduce(
+            or_,
+            [Q(author__username__iexact=u, slug__iexact=s) for _, u, s in cross_pairs],
+        )
+        cross_notes = list(
+            Note.objects.filter(visible_notes_q(viewer))
+            .filter(cross_q)
+            .select_related("author")
+            .only("id", "slug", "visibility", "author__username")
+        )
+        cross_map = {(n.author.username.lower(), n.slug.lower()): n for n in cross_notes}
+
+        unresolved_pairs: list[tuple[str, str, str]] = []
+        for ref, u, s in cross_pairs:
+            target = cross_map.get((u.lower(), s.lower()))
+            if target is None:
+                unresolved_pairs.append((ref, u, s))
+            elif target.visibility == "private":
+                statuses[ref] = "private"
+            else:
+                statuses[ref] = "resolved"
+
+        if unresolved_pairs:
+            hist_q = reduce(
+                or_,
+                [
+                    Q(author__username__iexact=u, old_slug__iexact=s)
+                    for _, u, s in unresolved_pairs
+                ],
+            )
+            histories = list(
+                SlugHistory.objects.filter(hist_q)
+                .select_related("author", "note")
+                .only("old_slug", "author__username", "note_id", "note__visibility")
+            )
+            visible_target_ids = (
+                set(
+                    Note.objects.filter(visible_notes_q(viewer))
+                    .filter(pk__in=[h.note_id for h in histories if h.note_id])
+                    .values_list("id", flat=True)
+                )
+                if histories
+                else set()
+            )
+            hist_map = {
+                (h.author.username.lower(), h.old_slug.lower()): h.note
+                for h in histories
+                if h.note_id in visible_target_ids
+            }
+            for ref, u, s in unresolved_pairs:
+                target = hist_map.get((u.lower(), s.lower()))
+                if target is None:
+                    statuses[ref] = "missing"
+                elif target.visibility == "private":
+                    statuses[ref] = "private"
+                else:
+                    statuses[ref] = "resolved"
+
+    for ref in cleaned_refs:
+        statuses.setdefault(ref, "missing")
+    return statuses
+
+
 def sync_note_links(note: Note, extracted_links: list[tuple[str, str]]) -> None:
-    """Replace NoteLink rows for `note` based on extracted (target_ref, link_type) tuples."""
+    """Replace NoteLink rows for `note` and update Note.prereq_count."""
     with transaction.atomic():
         NoteLink.objects.filter(source=note).delete()
 
         if not extracted_links:
+            if note.prereq_count != 0:
+                Note.objects.filter(pk=note.pk).update(prereq_count=0)
+                note.prereq_count = 0
             return
 
-        # Batch resolve or resolve each unique ref
         resolved_cache: dict[str, Note | None] = {}
         links_to_create: list[NoteLink] = []
+        prereq_count = 0
 
         for target_ref, link_type in extracted_links:
             ref_key = target_ref.lower()
             if ref_key not in resolved_cache:
                 resolved_cache[ref_key] = resolve_target_note(note.author, target_ref)
             target_note = resolved_cache[ref_key]
+            if link_type == "prereq":
+                prereq_count += 1
 
             links_to_create.append(
                 NoteLink(
@@ -89,6 +203,8 @@ def sync_note_links(note: Note, extracted_links: list[tuple[str, str]]) -> None:
             )
 
         NoteLink.objects.bulk_create(links_to_create, ignore_conflicts=True)
+        Note.objects.filter(pk=note.pk).update(prereq_count=prereq_count)
+        note.prereq_count = prereq_count
 
 
 def resolve_pending_links_for(note: Note) -> int:

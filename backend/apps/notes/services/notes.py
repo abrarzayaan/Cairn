@@ -2,6 +2,7 @@ import re
 from typing import Any
 from urllib.parse import urlparse
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import Max, Q
@@ -10,8 +11,18 @@ from selectolax.parser import HTMLParser
 
 from apps.notes.markdown import render_markdown
 from apps.notes.models import Book, Note, NoteReference, NoteRevision, NoteTag, SlugHistory, Tag
+from apps.notes.services.cache import invalidate_public_discovery_caches
+from apps.notes.services.counters import (
+    sync_book_counters,
+    sync_user_counters,
+    update_note_search_vector,
+)
 
 _UNSET: Any = object()
+
+
+class NoteConflictError(Exception):
+    """Raised when optimistic version check fails during concurrent note update."""
 
 
 def _extract_summary(content_html: str) -> str:
@@ -153,8 +164,8 @@ def generate_unique_slug(
     return candidate
 
 
-def _sync_tags(note: Note, raw_tags: list[str]) -> None:
-    """Validate up to 5 tags and assign them with positions."""
+def _sync_tags(note: Note, raw_tags: list[str]) -> list[str]:
+    """Validate up to 5 tags, assign them with positions, and return normalized names."""
     if len(raw_tags) > 5:
         raise ValidationError("A note can have at most 5 tags.")
 
@@ -168,6 +179,20 @@ def _sync_tags(note: Note, raw_tags: list[str]) -> None:
     for idx, name in enumerate(unique_names):
         tag, _ = Tag.objects.get_or_create(name=name)
         NoteTag.objects.create(note=note, tag=tag, position=idx)
+
+    return unique_names
+
+
+def _prune_note_revisions(note: Note) -> None:
+    """Keep only the latest MAX_NOTE_REVISIONS rows per note to bound table growth."""
+    max_revisions = getattr(settings, "MAX_NOTE_REVISIONS", 30)
+    stale_ids = list(
+        NoteRevision.objects.filter(note=note)
+        .order_by("-created_at", "-id")
+        .values_list("id", flat=True)[max_revisions:]
+    )
+    if stale_ids:
+        NoteRevision.objects.filter(id__in=stale_ids).delete()
 
 
 def _infer_reference_type(url: str) -> str:
@@ -304,8 +329,9 @@ def create_note(
             is_published=resolved_published,
         )
 
+        tag_names: list[str] = []
         if tags:
-            _sync_tags(note, tags)
+            tag_names = _sync_tags(note, tags)
 
         if references:
             _sync_references(note, references)
@@ -319,7 +345,11 @@ def create_note(
 
         sync_note_links(note, extracted_links)
         resolve_pending_links_for(note)
+        update_note_search_vector(note, tag_names=tag_names)
+        sync_book_counters(note.book_id)
+        sync_user_counters(author.id)
 
+    invalidate_public_discovery_caches()
     return note
 
 
@@ -335,20 +365,26 @@ def update_note(
     book_id: Any = _UNSET,
     sequence: int | None = None,
     references: Any = _UNSET,
+    expected_version: int | None = None,
 ) -> Note:
     """Update note fields, slug history if slug changes, publish state, and revision if content changes."""
-    note = (
-        Note.objects.select_for_update()
-        .select_related("author", "book", "book__category")
-        .get(id=note_id, author=author)
-    )
-
     if sequence is not None and sequence < 1:
         raise ValidationError("Sequence must be 1 or greater.")
 
     with transaction.atomic():
         from apps.notes.services.links import resolve_pending_links_for, sync_note_links
 
+        note = (
+            Note.objects.select_for_update()
+            .select_related("author", "book", "book__category")
+            .get(id=note_id, author=author)
+        )
+        if expected_version is not None and note.version != expected_version:
+            raise NoteConflictError(
+                "This note was modified elsewhere. Reload the latest version before saving."
+            )
+
+        old_book_id = note.book_id
         extracted_links = None
         if book_id is not _UNSET:
             if book_id is None:
@@ -426,11 +462,13 @@ def update_note(
                         title=note.title,
                         content_md=content_md,
                     )
+                    _prune_note_revisions(note)
                 content_html, extracted_links = render_markdown(content_md)
                 note.content_md = content_md
                 note.content_html = content_html
                 note.summary = _extract_summary(content_html)
 
+        note.version = (note.version or 1) + 1
         note.save()
 
         if extracted_links is not None:
@@ -439,19 +477,34 @@ def update_note(
         if title is not None or custom_slug is not None or visibility is not None:
             resolve_pending_links_for(note)
 
+        tag_names: list[str] | None = None
         if tags is not None:
-            _sync_tags(note, tags)
+            tag_names = _sync_tags(note, tags)
 
         if references is not _UNSET:
             _sync_references(note, references or [])
 
+        if title is not None or content_md is not None or tags is not None:
+            update_note_search_vector(note, tag_names=tag_names)
+
+        if old_book_id and old_book_id != note.book_id:
+            sync_book_counters(old_book_id)
+        sync_book_counters(note.book_id)
+        sync_user_counters(author.id)
+
+    invalidate_public_discovery_caches()
     return note
 
 
 def delete_note(author, note_id: int) -> bool:
     """Permanently delete note owned by author."""
-    note = Note.objects.get(id=note_id, author=author)
-    note.delete()
+    with transaction.atomic():
+        note = Note.objects.get(id=note_id, author=author)
+        book_id = note.book_id
+        note.delete()
+        sync_book_counters(book_id)
+        sync_user_counters(author.id)
+    invalidate_public_discovery_caches()
     return True
 
 
@@ -475,12 +528,18 @@ def get_visible_note(viewer, username: str, slug: str) -> tuple[Note | None, boo
     # 2. Check slug history
     history = (
         SlugHistory.objects.filter(author__username__iexact=username, old_slug=slug)
-        .select_related("note", "note__author", "note__book", "note__book__category")
+        .select_related("note")
         .first()
     )
-    if history and history.note:
-        # Check if the target note is visible to viewer
-        if Note.objects.filter(visible_notes_q(viewer)).filter(pk=history.note.pk).exists():
-            return history.note, True
+    if history and history.note_id:
+        target = (
+            Note.objects.filter(visible_notes_q(viewer))
+            .filter(pk=history.note_id)
+            .select_related("author", "book", "book__category")
+            .prefetch_related("tags", "references")
+            .first()
+        )
+        if target:
+            return target, True
 
     return None, False

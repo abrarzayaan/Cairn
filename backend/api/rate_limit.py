@@ -1,14 +1,71 @@
+import ipaddress
 import os
 import time
 from collections import defaultdict, deque
 from threading import Lock
 
-from fastapi import HTTPException, status
+from django.conf import settings
+from fastapi import HTTPException, Request, status
 
 try:
     import redis as redis_lib
 except ImportError:  # pragma: no cover - optional dependency in dev
     redis_lib = None
+
+
+def _is_trusted_proxy(ip_str: str) -> bool:
+    trusted_list = getattr(settings, "TRUSTED_PROXY_IPS", ["127.0.0.1", "::1"])
+    if "*" in trusted_list:
+        return True
+    try:
+        ip_obj = ipaddress.ip_address(ip_str)
+    except ValueError:
+        return False
+
+    for entry in trusted_list:
+        try:
+            if "/" in entry:
+                if ip_obj in ipaddress.ip_network(entry, strict=False):
+                    return True
+            elif ip_obj == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            continue
+    return False
+
+
+def get_client_ip(request: Request) -> str:
+    """Resolve real client IP safely behind trusted reverse proxies (prevents IP spoofing)."""
+    direct_ip = request.client.host if request.client else "unknown"
+    if not _is_trusted_proxy(direct_ip):
+        return direct_ip
+
+    xff = request.headers.get("x-forwarded-for") or ""
+    if xff:
+        hops = [h.strip() for h in xff.split(",") if h.strip()]
+        valid_hops: list[str] = []
+        for hop in hops:
+            try:
+                ipaddress.ip_address(hop)
+                valid_hops.append(hop)
+            except ValueError:
+                continue
+        # Walk right-to-left skipping trusted proxies; first untrusted IP is the client
+        for hop in reversed(valid_hops):
+            if not _is_trusted_proxy(hop):
+                return hop
+        if valid_hops:
+            return valid_hops[0]
+
+    x_real_ip = (request.headers.get("x-real-ip") or "").strip()
+    if x_real_ip:
+        try:
+            ipaddress.ip_address(x_real_ip)
+            return x_real_ip
+        except ValueError:
+            pass
+
+    return direct_ip
 
 
 def _get_redis_client():

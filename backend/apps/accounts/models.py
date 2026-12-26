@@ -33,6 +33,10 @@ class User(AbstractBaseUser, PermissionsMixin):
     is_staff = models.BooleanField(default=False)
     is_superuser = models.BooleanField(default=False)
     is_active = models.BooleanField(default=True)
+    public_note_count = models.PositiveIntegerField(default=0)
+    published_note_count = models.PositiveIntegerField(default=0)
+    public_book_count = models.PositiveIntegerField(default=0)
+    published_book_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

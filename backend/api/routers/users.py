@@ -1,13 +1,12 @@
 from datetime import datetime
 
-from django.contrib.sessions.backends.db import SessionStore
 from django.core.exceptions import ValidationError
 from django.middleware.csrf import _get_new_csrf_string, _mask_cipher_secret
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Cookie, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel
 
-from api.deps import get_current_user, require_user, verify_csrf
-from api.rate_limit import avatar_rate_limiter
+from api.deps import _get_session_store, get_current_user, require_user, verify_csrf
+from api.rate_limit import avatar_rate_limiter, get_client_ip
 from api.schemas.notes import BookSummaryOut, CategoryOut
 from api.schemas.users import AuthStatus, DeleteAccountIn, UpdateBioIn, UserOut
 from apps.accounts.ascii_avatar import get_github_ascii_avatar
@@ -49,6 +48,7 @@ class UserProfileOut(BaseModel):
     categories: list[CategoryOut] = []
     notes: list[ProfileNoteOut] = []
     topics: list[ProfileTopicOut] = []
+    next_cursor: str | None = None
     is_self: bool = False
 
 
@@ -92,8 +92,7 @@ def set_bio(data: UpdateBioIn, user: User = Depends(require_user)):
 @router.post("/auth/logout")
 def logout(response: Response, sessionid: str | None = Cookie(None)):
     if sessionid:
-        session = SessionStore(session_key=sessionid)
-        session.flush()
+        _get_session_store(sessionid).flush()
     response.delete_cookie("sessionid")
     return {"ok": True}
 
@@ -107,8 +106,7 @@ def logout_all_devices(
     """Revoke every active server-side session belonging to the authenticated user."""
     revoked = invalidate_user_sessions(user)
     if sessionid:
-        session = SessionStore(session_key=sessionid)
-        session.flush()
+        _get_session_store(sessionid).flush()
     response.delete_cookie("sessionid")
     return {"ok": True, "revoked": revoked}
 
@@ -150,16 +148,26 @@ def delete_account(
         ) from None
 
     if sessionid:
-        session = SessionStore(session_key=sessionid)
-        session.flush()
+        _get_session_store(sessionid).flush()
     response.delete_cookie("sessionid")
     return {"ok": True}
 
 
 @router.get("/users/{username}/profile", response_model=UserProfileOut)
-def user_profile(username: str, viewer: User | None = Depends(get_current_user)):
+def user_profile(
+    username: str,
+    cursor: str | None = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=100),
+    viewer: User | None = Depends(get_current_user),
+):
     """Retrieve a user's public profile and visible notes."""
-    profile = get_user_profile(viewer, username)
+    try:
+        profile = get_user_profile(viewer, username, cursor=cursor, limit=limit)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "invalid_cursor", "message": str(exc)}},
+        ) from None
     if not profile:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -171,7 +179,7 @@ def user_profile(username: str, viewer: User | None = Depends(get_current_user))
 @router.get("/users/{username}/ascii-avatar", response_model=AsciiAvatarOut)
 def user_ascii_avatar(username: str, request: Request, response: Response):
     """Return a cached, live GitHub-synced Unicode Braille avatar (zero DB storage)."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     avatar_rate_limiter.check(f"avatar:ip:{client_ip}")
 
     user = (

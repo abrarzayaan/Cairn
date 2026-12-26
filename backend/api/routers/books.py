@@ -1,6 +1,6 @@
 from django.core.exceptions import ValidationError
 from django.db.models import Count, Q
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from api.deps import get_current_user, require_user, verify_csrf
 from api.schemas.notes import (
@@ -29,6 +29,7 @@ from apps.notes.services.books import (
     update_book,
     update_category,
 )
+from apps.notes.services.cache import decode_cursor, encode_cursor
 from apps.notes.services.notes import visible_books_q, visible_notes_q
 
 router = APIRouter(tags=["books"])
@@ -56,13 +57,15 @@ def serialize_book_summary(
 ) -> BookSummaryOut:
     """Serialize a Book with its Category and visible chapter count."""
     if chapter_count is None:
-        annotated = getattr(book, "chapter_count", None)
+        annotated = getattr(book, "_chapter_count", None)
         if annotated is not None:
             chapter_count = annotated
-        else:
+        elif viewer is not None and getattr(viewer, "id", None) == book.author_id:
             chapter_count = (
                 Note.objects.filter(visible_notes_q(viewer)).filter(book=book).count()
             )
+        else:
+            chapter_count = book.chapter_count
 
     return BookSummaryOut(
         id=book.id,
@@ -194,7 +197,7 @@ def list_my_books(user: User = Depends(require_user)):
     books = (
         Book.objects.filter(author=user)
         .select_related("author", "category")
-        .annotate(chapter_count=Count("notes", distinct=True))
+        .annotate(_chapter_count=Count("notes", distinct=True))
         .order_by("-updated_at")
     )
     return [
@@ -205,23 +208,46 @@ def list_my_books(user: User = Depends(require_user)):
 
 @router.get("/books", response_model=list[BookSummaryOut])
 def list_books(
+    response: Response,
     category: str | None = Query(default=None),
     username: str | None = Query(default=None),
     limit: int = Query(default=50, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
     viewer: User | None = Depends(get_current_user),
 ):
     """List visible books, optionally filtered by category slug or author username."""
+    try:
+        decoded = decode_cursor(cursor)
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "invalid_cursor", "message": str(exc)}},
+        ) from None
+
     qs = Book.objects.filter(visible_books_q(viewer)).select_related("author", "category")
     if category:
         qs = qs.filter(category__slug=category.strip().lower())
     if username:
         qs = qs.filter(author__username__iexact=username.strip())
 
-    books = (
-        qs.annotate(chapter_count=Count("notes", filter=_visible_chapter_filter(viewer), distinct=True))
-        .order_by("-updated_at")[offset : offset + limit]
+    annotated_qs = qs.annotate(
+        _chapter_count=Count("notes", filter=_visible_chapter_filter(viewer), distinct=True)
     )
+    if decoded is not None:
+        c_dt, c_id = decoded
+        annotated_qs = annotated_qs.filter(
+            Q(updated_at__lt=c_dt) | Q(updated_at=c_dt, id__lt=c_id)
+        )
+        fetched = list(annotated_qs.order_by("-updated_at", "-id")[: limit + 1])
+    else:
+        fetched = list(annotated_qs.order_by("-updated_at", "-id")[offset : offset + limit + 1])
+
+    has_more = len(fetched) > limit
+    books = fetched[:limit]
+    if has_more and books:
+        response.headers["X-Next-Cursor"] = encode_cursor(books[-1].updated_at, books[-1].id)
+
     return [serialize_book_summary(b, viewer=viewer) for b in books]
 
 
@@ -282,7 +308,7 @@ def get_book_for_edit(book_id: int, user: User = Depends(require_user)):
     book = (
         Book.objects.filter(id=book_id, author=user)
         .select_related("author", "category")
-        .annotate(chapter_count=Count("notes", distinct=True))
+        .annotate(_chapter_count=Count("notes", distinct=True))
         .first()
     )
     if not book:

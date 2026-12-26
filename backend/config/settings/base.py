@@ -100,6 +100,23 @@ WSGI_APPLICATION = "config.wsgi.application"
 AUTH_USER_MODEL = "accounts.User"
 
 
+def _is_redis_reachable(url: str) -> bool:
+    if not url:
+        return False
+    try:
+        import redis as redis_lib
+
+        client = redis_lib.Redis.from_url(
+            url,
+            socket_connect_timeout=0.3,
+            socket_timeout=0.3,
+        )
+        client.ping()
+        return True
+    except Exception:
+        return False
+
+
 # Database parsing helper
 def parse_db_url(url: str):
     parsed = urlparse(url)
@@ -118,19 +135,45 @@ def parse_db_url(url: str):
         return {
             "ENGINE": engine,
             "NAME": name,
+            "CONN_MAX_AGE": 0,
         }
-    return {
+
+    use_pgbouncer = os.environ.get("USE_PGBOUNCER", "0") == "1"
+    conn_max_age = 0 if use_pgbouncer else int(os.environ.get("DJANGO_CONN_MAX_AGE", "60"))
+    cfg = {
         "ENGINE": engine,
         "NAME": parsed.path.lstrip("/"),
         "USER": unquote(parsed.username or ""),
         "PASSWORD": unquote(parsed.password or ""),
         "HOST": parsed.hostname or "",
         "PORT": parsed.port or "",
+        "CONN_MAX_AGE": conn_max_age,
+        "CONN_HEALTH_CHECKS": True,
     }
+    if use_pgbouncer:
+        cfg["DISABLE_SERVER_SIDE_CURSORS"] = True
+    return cfg
 
 
 DATABASE_URL = os.environ.get("DATABASE_URL", "postgres://cairn:cairn@localhost:5432/cairn")
 DATABASES = {"default": parse_db_url(DATABASE_URL)}
+
+REDIS_URL = os.environ.get("REDIS_URL", "").strip()
+if os.environ.get("FORCE_REDIS_CACHE") == "1" or _is_redis_reachable(REDIS_URL):
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": REDIS_URL,
+            "KEY_PREFIX": "cairn",
+        }
+    }
+else:
+    CACHES = {
+        "default": {
+            "BACKEND": "django.core.cache.backends.locmem.LocMemCache",
+            "LOCATION": "cairn-local",
+        }
+    }
 
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -162,11 +205,23 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 # Sites
 SITE_ID = 1
 
-# Sessions
+# Sessions (cached_db avoids per-request DB session lookup while staying durable)
+SESSION_ENGINE = "django.contrib.sessions.backends.cached_db"
 SESSION_COOKIE_AGE = 14 * 24 * 60 * 60  # 14 days
 SESSION_COOKIE_HTTPONLY = True
 SESSION_COOKIE_SAMESITE = "Lax"
 SESSION_SAVE_EVERY_REQUEST = True
+
+# Scale & proxy hardening
+MAX_NOTE_REVISIONS = max(1, int(os.environ.get("MAX_NOTE_REVISIONS", "30")))
+TRUSTED_PROXY_IPS = [
+    p.strip()
+    for p in os.environ.get(
+        "TRUSTED_PROXY_IPS",
+        "127.0.0.1,::1,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16",
+    ).split(",")
+    if p.strip()
+]
 
 # Allauth / GitHub (OAuth 2.1 hardened: POST+CSRF only, PKCE S256, zero-scope public profile, no token storage)
 SOCIALACCOUNT_STORE_TOKENS = False

@@ -109,6 +109,8 @@ class Book(models.Model):
         choices=MODERATION_CHOICES,
     )
     moderation_note = models.TextField(default="", blank=True)
+    chapter_count = models.PositiveIntegerField(default=0)
+    published_chapter_count = models.PositiveIntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -188,6 +190,8 @@ class Note(models.Model):
     moderation_note = models.TextField(default="", blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+    prereq_count = models.PositiveIntegerField(default=0)
+    version = models.PositiveIntegerField(default=1)
     search_vector = SearchVectorField(null=True, blank=True)
 
     tags = models.ManyToManyField(
@@ -295,6 +299,11 @@ class NoteLink(models.Model):
         ]
         indexes = [
             models.Index(fields=["target", "link_type"], name="note_links_target_idx"),
+            models.Index(
+                Lower("target_ref"),
+                name="note_links_pending_ref_idx",
+                condition=models.Q(target__isnull=True),
+            ),
         ]
 
     def __str__(self):

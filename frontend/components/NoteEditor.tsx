@@ -114,6 +114,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
   const [authError, setAuthError] = useState<string | null>(null);
   const [noteId, setNoteId] = useState<number | null>(null);
   const [ownerUsername, setOwnerUsername] = useState<string>(username || "");
+  const [noteVersion, setNoteVersion] = useState<number | null>(null);
 
   const [title, setTitle] = useState("");
   const [noteSlug, setNoteSlug] = useState("");
@@ -230,6 +231,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
           const note = await fetchNoteForEdit(id);
           if (!cancelled) {
             setNoteId(note.id);
+            setNoteVersion(note.version ?? 1);
             setTitle(note.title);
             setNoteSlug(note.slug);
             setTagsInput(note.tags.join(" "));
@@ -406,6 +408,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             references,
           });
           setNoteId(saved.id);
+          setNoteVersion(saved.version ?? 1);
           setNoteSlug(saved.slug);
           setSequence(saved.sequence || 1);
           setLinksFound(saved.links || []);
@@ -442,7 +445,9 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
             book_id: selectedBookId,
             sequence: selectedBookId ? Math.max(1, sequence) : 1,
             references,
+            expected_version: noteVersion ?? undefined,
           });
+          setNoteVersion(saved.version ?? 1);
           setNoteSlug(saved.slug);
           setSequence(saved.sequence || 1);
           setLinksFound(saved.links || []);
@@ -482,6 +487,7 @@ export default function NoteEditor({ mode, username, slug }: NoteEditorProps) {
       title,
       tagsInput,
       noteId,
+      noteVersion,
       contentMd,
       accessState,
       noteSlug,

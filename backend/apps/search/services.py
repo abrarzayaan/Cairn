@@ -1,13 +1,23 @@
 import re
+from collections import defaultdict
 from difflib import SequenceMatcher
 
 from django.contrib.postgres.search import SearchQuery, SearchRank, TrigramSimilarity
+from django.core.cache import cache
 from django.db import connection
 from django.db.models import Count, F, Q
 
 from apps.accounts.models import User
 from apps.notes.models import Book, Note, NoteLink, Tag
 from apps.notes.services.books import list_categories_with_counts
+from apps.notes.services.cache import (
+    HOME_FEED_CACHE_KEY,
+    HOME_FEED_CACHE_TTL,
+    SITEMAP_CACHE_KEY,
+    SITEMAP_CACHE_TTL,
+    decode_cursor,
+    encode_cursor,
+)
 from apps.notes.services.notes import (
     published_books_q,
     published_notes_q,
@@ -59,21 +69,39 @@ def _serialize_book_hit(book: Book) -> dict:
 _WIKILINK_RE = re.compile(r"\[\[(?:(?:prereq|deep):)?([^\]\|]{1,200})(?:\|([^\]]{1,100}))?\]\]")
 
 
-def _redact_private_wikilinks(note: Note, content_md: str, viewer) -> str:
-    """Replace wikilinks pointing to notes the viewer cannot access with 'Private note'."""
-    if not content_md or "[[" not in content_md:
-        return content_md or ""
-    if viewer and getattr(viewer, "is_authenticated", False) and viewer.id == note.author_id:
-        return content_md
+def _batch_hidden_wikilink_refs(notes: list[Note], viewer) -> dict[int, set[str]]:
+    """Batch-load hidden wikilink refs for a list of notes in a single SQL query (zero N+1)."""
+    viewer_id = (
+        viewer.id
+        if (viewer and getattr(viewer, "is_authenticated", False))
+        else None
+    )
+    candidate_ids = [
+        n.id
+        for n in notes
+        if n.content_md and "[[" in n.content_md and n.author_id != viewer_id
+    ]
+    if not candidate_ids:
+        return {}
 
-    hidden_refs = {
-        ref.strip().lower()
-        for ref in NoteLink.objects.filter(source=note, target__isnull=False)
+    hidden_map: dict[int, set[str]] = defaultdict(set)
+    rows = (
+        NoteLink.objects.filter(source_id__in=candidate_ids, target__isnull=False)
         .exclude(target__in=Note.objects.filter(visible_notes_q(viewer)))
-        .values_list("target_ref", flat=True)
-    }
-    if not hidden_refs:
-        return content_md
+        .values_list("source_id", "target_ref")
+    )
+    for source_id, target_ref in rows:
+        hidden_map[source_id].add(target_ref.strip().lower())
+    return hidden_map
+
+
+def _redact_private_wikilinks(
+    content_md: str,
+    hidden_refs: set[str] | None,
+) -> str:
+    """Replace wikilinks pointing to notes the viewer cannot access with 'Private note'."""
+    if not content_md or "[[" not in content_md or not hidden_refs:
+        return content_md or ""
 
     def _replace(match: re.Match) -> str:
         ref = match.group(1).strip().lower()
@@ -165,8 +193,14 @@ def _score_note_python(note: Note, query_text: str) -> float:
     return score
 
 
-def _serialize_search_hit(note: Note, query_text: str, viewer=None) -> dict:
-    safe_md = _redact_private_wikilinks(note, note.content_md, viewer)
+def _serialize_search_hit(
+    note: Note,
+    query_text: str,
+    *,
+    hidden_map: dict[int, set[str]] | None = None,
+) -> dict:
+    hidden_refs = hidden_map.get(note.id) if hidden_map else None
+    safe_md = _redact_private_wikilinks(note.content_md, hidden_refs)
     return {
         "id": note.id,
         "title": note.title,
@@ -241,79 +275,99 @@ def _search_categories(viewer, query_text: str, category: str | None = None, aut
 
 
 def _search_users(query_text: str) -> list[dict]:
-    qs = User.objects.filter(is_banned=False)
+    base_qs = User.objects.filter(is_banned=False)
     if query_text:
         clean_q = query_text.lstrip("@").strip()
-        book_match_q = Q(
-            books__visibility="public",
-            books__is_published=True,
-            books__moderation="ok",
-        ) & (
-            Q(books__title__icontains=query_text)
-            | Q(books__description__icontains=query_text)
+        clean_tag = clean_q.lstrip("#")
+        book_author_ids = list(
+            Book.objects.filter(published_books_q())
+            .filter(Q(title__icontains=query_text) | Q(description__icontains=query_text))
+            .values_list("author_id", flat=True)
+            .distinct()[:50]
         )
-        note_match_q = Q(
-            notes__visibility="public",
-            notes__is_published=True,
-            notes__moderation="ok",
-        ) & (
-            Q(notes__book__isnull=True)
-            | Q(
-                notes__book__visibility="public",
-                notes__book__is_published=True,
-                notes__book__moderation="ok",
-            )
-        ) & (
-            Q(notes__title__icontains=query_text)
-            | Q(notes__content_md__icontains=query_text)
-            | Q(notes__tags__name__iexact=clean_q.lstrip("#"))
-        )
+        note_filter = Q(title__icontains=query_text) | Q(tags__name__iexact=clean_tag)
+        if connection.vendor == "postgresql":
+            sq = SearchQuery(query_text, search_type="websearch", config="simple")
+            note_filter = note_filter | Q(search_vector=sq)
+        else:
+            note_filter = note_filter | Q(content_md__icontains=query_text)
 
-        qs = qs.filter(
+        note_author_ids = list(
+            Note.objects.filter(published_notes_q())
+            .filter(note_filter)
+            .values_list("author_id", flat=True)
+            .distinct()[:50]
+        )
+        matched_author_ids = set(book_author_ids) | set(note_author_ids)
+
+        qs = base_qs.filter(
             Q(username__icontains=clean_q)
             | Q(bio__icontains=clean_q)
-            | book_match_q
-            | note_match_q
-        ).distinct()
+            | (Q(id__in=matched_author_ids) if matched_author_ids else Q(pk__in=[]))
+        )
+        candidate_ids = list(
+            qs.order_by("-published_book_count", "-published_note_count", "username")
+            .values_list("id", flat=True)[:15]
+        )
+    else:
+        candidate_ids = list(
+            base_qs.order_by(
+                "-published_book_count",
+                "-published_note_count",
+                "-public_book_count",
+                "username",
+            ).values_list("id", flat=True)[:15]
+        )
 
-    qs = qs.annotate(
-        published_book_count=Count(
-            "books",
-            filter=Q(books__visibility="public", books__is_published=True, books__moderation="ok"),
-            distinct=True,
-        ),
-        published_note_count=Count(
-            "notes",
-            filter=Q(notes__visibility="public", notes__is_published=True, notes__moderation="ok")
-            & (
-                Q(notes__book__isnull=True)
-                | Q(notes__book__visibility="public", notes__book__is_published=True, notes__book__moderation="ok")
+    if not candidate_ids:
+        return []
+
+    qs = (
+        User.objects.filter(id__in=candidate_ids)
+        .annotate(
+            _pub_book_count=Count(
+                "books",
+                filter=Q(books__visibility="public", books__is_published=True, books__moderation="ok"),
+                distinct=True,
             ),
-            distinct=True,
-        ),
-        public_book_count=Count(
-            "books",
-            filter=Q(books__visibility="public", books__moderation="ok"),
-            distinct=True,
-        ),
-        public_note_count=Count(
-            "notes",
-            filter=Q(notes__visibility="public", notes__moderation="ok")
-            & (
-                Q(notes__book__isnull=True)
-                | Q(notes__book__visibility="public", notes__book__moderation="ok")
+            _pub_note_count=Count(
+                "notes",
+                filter=Q(notes__visibility="public", notes__is_published=True, notes__moderation="ok")
+                & (
+                    Q(notes__book__isnull=True)
+                    | Q(
+                        notes__book__visibility="public",
+                        notes__book__is_published=True,
+                        notes__book__moderation="ok",
+                    )
+                ),
+                distinct=True,
             ),
-            distinct=True,
-        ),
-    ).order_by("-published_book_count", "-published_note_count", "-public_book_count", "username")[:15]
+            _vis_book_count=Count(
+                "books",
+                filter=Q(books__visibility="public", books__moderation="ok"),
+                distinct=True,
+            ),
+            _vis_note_count=Count(
+                "notes",
+                filter=Q(notes__visibility="public", notes__moderation="ok")
+                & (
+                    Q(notes__book__isnull=True)
+                    | Q(notes__book__visibility="public", notes__book__moderation="ok")
+                ),
+                distinct=True,
+            ),
+        )
+        .order_by("-_pub_book_count", "-_pub_note_count", "-_vis_book_count", "username")
+    )
     return [
         {
             "username": u.username,
             "bio": u.bio,
-            "published_book_count": u.published_book_count,
-            "published_note_count": u.published_note_count,
-            "public_book_count": u.public_book_count,
-            "public_note_count": u.public_note_count,
+            "published_book_count": u._pub_book_count,
+            "published_note_count": u._pub_note_count,
+            "public_book_count": u._vis_book_count,
+            "public_note_count": u._vis_note_count,
         }
         for u in qs
     ]
@@ -330,11 +384,13 @@ def search_notes(
     search_type: str = "all",
     limit: int = 20,
     offset: int = 0,
+    cursor: str | None = None,
 ) -> dict:
     """Search visible notes, books, categories, and developer profiles."""
     limit = max(1, min(limit, 50))
     offset = max(0, offset)
     query_text = (q or "").strip()
+    decoded_cursor = decode_cursor(cursor)
 
     books_out = (
         _search_books(viewer, query_text, category=category, author=author, scope=scope)
@@ -357,6 +413,7 @@ def search_notes(
             "total": 0,
             "limit": limit,
             "offset": offset,
+            "next_cursor": None,
             "results": [],
             "books": books_out,
             "categories": categories_out,
@@ -369,6 +426,7 @@ def search_notes(
                 "total": 0,
                 "limit": limit,
                 "offset": offset,
+                "next_cursor": None,
                 "results": [],
                 "books": [],
                 "categories": [],
@@ -382,6 +440,7 @@ def search_notes(
     qs = (
         qs.select_related("author", "book", "book__category")
         .prefetch_related("tags")
+        .defer("content_html")
         .distinct()
     )
 
@@ -397,13 +456,33 @@ def search_notes(
         qs = qs.filter(author__username__iexact=clean_author)
 
     if not query_text:
-        total = qs.count()
-        items = list(qs.order_by("-updated_at", "-id")[offset : offset + limit])
+        if decoded_cursor is not None:
+            c_dt, c_id = decoded_cursor
+            keyset_qs = qs.filter(
+                Q(updated_at__lt=c_dt) | Q(updated_at=c_dt, id__lt=c_id)
+            ).order_by("-updated_at", "-id")
+            fetched = list(keyset_qs[: limit + 1])
+            has_more = len(fetched) > limit
+            items = fetched[:limit]
+            total = len(items)
+        else:
+            total = qs.count()
+            fetched = list(qs.order_by("-updated_at", "-id")[offset : offset + limit + 1])
+            has_more = len(fetched) > limit
+            items = fetched[:limit]
+
+        next_cursor = (
+            encode_cursor(items[-1].updated_at, items[-1].id)
+            if has_more and items
+            else None
+        )
+        hidden_map = _batch_hidden_wikilink_refs(items, viewer)
         return {
             "total": total,
             "limit": limit,
             "offset": offset,
-            "results": [_serialize_search_hit(n, "", viewer=viewer) for n in items],
+            "next_cursor": next_cursor,
+            "results": [_serialize_search_hit(n, "", hidden_map=hidden_map) for n in items],
             "books": books_out,
             "categories": categories_out,
             "users": users_out,
@@ -422,11 +501,15 @@ def search_notes(
         )
         total = pg_qs.count()
         items = list(pg_qs[offset : offset + limit])
+        hidden_map = _batch_hidden_wikilink_refs(items, viewer)
         return {
             "total": total,
             "limit": limit,
             "offset": offset,
-            "results": [_serialize_search_hit(n, query_text, viewer=viewer) for n in items],
+            "next_cursor": None,
+            "results": [
+                _serialize_search_hit(n, query_text, hidden_map=hidden_map) for n in items
+            ],
             "books": books_out,
             "categories": categories_out,
             "users": users_out,
@@ -442,40 +525,55 @@ def search_notes(
     scored.sort(key=lambda row: (row[0], row[1]), reverse=True)
     total = len(scored)
     page_items = [row[2] for row in scored[offset : offset + limit]]
+    hidden_map = _batch_hidden_wikilink_refs(page_items, viewer)
 
     return {
         "total": total,
         "limit": limit,
         "offset": offset,
-        "results": [_serialize_search_hit(n, query_text, viewer=viewer) for n in page_items],
+        "next_cursor": None,
+        "results": [
+            _serialize_search_hit(n, query_text, hidden_map=hidden_map) for n in page_items
+        ],
         "books": books_out,
         "categories": categories_out,
         "users": users_out,
     }
 
 
-def _serialize_workspace_note(note: Note, viewer=None) -> dict:
-    hit = _serialize_search_hit(note, "", viewer=viewer)
-    hit["prereq_count"] = getattr(note, "_prereq_count", 0)
+def _serialize_workspace_note(
+    note: Note,
+    *,
+    hidden_map: dict[int, set[str]] | None = None,
+) -> dict:
+    hit = _serialize_search_hit(note, "", hidden_map=hidden_map)
+    hit["prereq_count"] = note.prereq_count
     return hit
 
 
 def get_home_feed(viewer) -> dict:
     """Return recent published books/notes, viewer's desk categories, published topics, and viewer's workspace."""
+    is_authenticated = bool(viewer and getattr(viewer, "is_authenticated", False))
+    if not is_authenticated:
+        try:
+            cached = cache.get(HOME_FEED_CACHE_KEY)
+            if cached is not None:
+                return cached
+        except Exception:
+            pass
+
     public_qs = (
         Note.objects.filter(published_notes_q())
         .select_related("author", "book", "book__category")
         .prefetch_related("tags")
-        .annotate(
-            _prereq_count=Count(
-                "outgoing_links",
-                filter=Q(outgoing_links__link_type="prereq"),
-                distinct=True,
-            )
-        )
+        .defer("content_html")
         .order_by("-updated_at", "-id")
     )
-    recent_public = [_serialize_workspace_note(n, viewer=viewer) for n in public_qs[:12]]
+    public_items = list(public_qs[:12])
+    public_hidden = _batch_hidden_wikilink_refs(public_items, viewer)
+    recent_public = [
+        _serialize_workspace_note(n, hidden_map=public_hidden) for n in public_items
+    ]
 
     public_books_qs = (
         Book.objects.filter(published_books_q())
@@ -512,37 +610,45 @@ def get_home_feed(viewer) -> dict:
     my_books: list[dict] = []
     stats = {"total": 0, "public": 0, "private": 0}
     book_stats = {"total": 0, "public": 0, "private": 0}
-    if viewer and getattr(viewer, "is_authenticated", False):
+    if is_authenticated:
+        note_agg = Note.objects.filter(author=viewer).aggregate(
+            total=Count("id"),
+            public=Count("id", filter=Q(visibility="public")),
+            private=Count("id", filter=Q(visibility="private")),
+        )
+        stats = {
+            "total": note_agg["total"] or 0,
+            "public": note_agg["public"] or 0,
+            "private": note_agg["private"] or 0,
+        }
         mine_qs = (
             Note.objects.filter(author=viewer)
             .select_related("author", "book", "book__category")
             .prefetch_related("tags")
-            .annotate(
-                _prereq_count=Count(
-                    "outgoing_links",
-                    filter=Q(outgoing_links__link_type="prereq"),
-                    distinct=True,
-                )
-            )
+            .defer("content_html")
             .order_by("-updated_at", "-id")
         )
-        stats["total"] = mine_qs.count()
-        stats["public"] = mine_qs.filter(visibility="public").count()
-        stats["private"] = mine_qs.filter(visibility="private").count()
         my_notes = [_serialize_workspace_note(n) for n in mine_qs[:30]]
 
+        book_agg = Book.objects.filter(author=viewer).aggregate(
+            total=Count("id"),
+            public=Count("id", filter=Q(visibility="public")),
+            private=Count("id", filter=Q(visibility="private")),
+        )
+        book_stats = {
+            "total": book_agg["total"] or 0,
+            "public": book_agg["public"] or 0,
+            "private": book_agg["private"] or 0,
+        }
         my_books_qs = (
             Book.objects.filter(author=viewer)
             .select_related("author", "category")
             .annotate(_chapter_count=Count("notes", distinct=True))
             .order_by("-updated_at", "-id")
         )
-        book_stats["total"] = my_books_qs.count()
-        book_stats["public"] = my_books_qs.filter(visibility="public").count()
-        book_stats["private"] = my_books_qs.filter(visibility="private").count()
         my_books = [_serialize_book_hit(b) for b in my_books_qs[:20]]
 
-    return {
+    result = {
         "recent_public": recent_public,
         "recent_books": recent_books,
         "categories": categories,
@@ -552,10 +658,25 @@ def get_home_feed(viewer) -> dict:
         "stats": stats,
         "book_stats": book_stats,
     }
+    if not is_authenticated:
+        try:
+            cache.set(HOME_FEED_CACHE_KEY, result, HOME_FEED_CACHE_TTL)
+        except Exception:
+            pass
+    return result
 
 
-def get_user_profile(viewer, username: str) -> dict | None:
-    """Return public profile info, visible books, categories, topics, and notes."""
+def get_user_profile(
+    viewer,
+    username: str,
+    *,
+    cursor: str | None = None,
+    limit: int = 50,
+) -> dict | None:
+    """Return public profile info, visible books, categories, topics, and paginated notes."""
+    limit = max(1, min(limit, 100))
+    decoded_cursor = decode_cursor(cursor)
+
     try:
         profile_user = User.objects.get(username__iexact=username.strip(), is_banned=False)
     except User.DoesNotExist:
@@ -565,35 +686,42 @@ def get_user_profile(viewer, username: str) -> dict | None:
         Book.objects.filter(visible_books_q(viewer), author=profile_user)
         .select_related("author", "category")
         .annotate(_chapter_count=Count("notes", filter=_visible_chapter_q(viewer), distinct=True))
-        .order_by("-updated_at", "-id")
+        .order_by("-updated_at", "-id")[:50]
     )
     books = [_serialize_book_hit(b) for b in books_qs]
 
     profile_categories = list_categories_with_counts(viewer, username=profile_user.username)
 
+    base_notes_qs = Note.objects.filter(visible_notes_q(viewer), author=profile_user)
     notes_qs = (
-        Note.objects.filter(visible_notes_q(viewer), author=profile_user)
-        .select_related("author", "book", "book__category")
+        base_notes_qs.select_related("author", "book", "book__category")
         .prefetch_related("tags")
-        .annotate(
-            _prereq_count=Count(
-                "outgoing_links",
-                filter=Q(outgoing_links__link_type="prereq"),
-                distinct=True,
-            )
-        )
-        .order_by("-updated_at", "-id")
+        .defer("content_html")
     )
-    notes = [_serialize_workspace_note(n, viewer=viewer) for n in notes_qs]
+    if decoded_cursor is not None:
+        c_dt, c_id = decoded_cursor
+        notes_qs = notes_qs.filter(Q(updated_at__lt=c_dt) | Q(updated_at=c_dt, id__lt=c_id))
 
-    topic_counts: dict[str, int] = {}
-    for n in notes:
-        for t in n["tags"]:
-            topic_counts[t] = topic_counts.get(t, 0) + 1
-    topics = [
-        {"name": k, "count": v}
-        for k, v in sorted(topic_counts.items(), key=lambda item: (-item[1], item[0]))
-    ]
+    fetched_notes = list(notes_qs.order_by("-updated_at", "-id")[: limit + 1])
+    has_more = len(fetched_notes) > limit
+    page_notes = fetched_notes[:limit]
+    next_cursor = (
+        encode_cursor(page_notes[-1].updated_at, page_notes[-1].id)
+        if has_more and page_notes
+        else None
+    )
+
+    hidden_map = _batch_hidden_wikilink_refs(page_notes, viewer)
+    notes = [_serialize_workspace_note(n, hidden_map=hidden_map) for n in page_notes]
+
+    # Single aggregated topic query across all visible notes of this author
+    topics_qs = (
+        Tag.objects.filter(notetag__note__in=base_notes_qs)
+        .annotate(note_count=Count("notetag__note", distinct=True))
+        .filter(note_count__gt=0)
+        .order_by("-note_count", "name")
+    )
+    topics = [{"name": t.name, "count": t.note_count} for t in topics_qs]
 
     return {
         "username": profile_user.username,
@@ -603,6 +731,7 @@ def get_user_profile(viewer, username: str) -> dict | None:
         "categories": profile_categories,
         "notes": notes,
         "topics": topics,
+        "next_cursor": next_cursor,
         "is_self": bool(
             viewer
             and getattr(viewer, "is_authenticated", False)
@@ -613,6 +742,13 @@ def get_user_profile(viewer, username: str) -> dict | None:
 
 def get_sitemap_entries() -> dict:
     """Return URL paths and timestamps for published, non-hidden notes and books."""
+    try:
+        cached = cache.get(SITEMAP_CACHE_KEY)
+        if cached is not None:
+            return cached
+    except Exception:
+        pass
+
     notes_qs = (
         Note.objects.filter(published_notes_q())
         .select_related("author")
@@ -640,4 +776,9 @@ def get_sitemap_entries() -> dict:
         }
         for b in books_qs
     ]
-    return {"notes": notes, "books": books}
+    result = {"notes": notes, "books": books}
+    try:
+        cache.set(SITEMAP_CACHE_KEY, result, SITEMAP_CACHE_TTL)
+    except Exception:
+        pass
+    return result

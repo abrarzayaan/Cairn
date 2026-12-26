@@ -1,10 +1,11 @@
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, Query, Request
+from django.core.exceptions import ValidationError
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from pydantic import BaseModel
 
 from api.deps import get_current_user
-from api.rate_limit import search_rate_limiter
+from api.rate_limit import get_client_ip, search_rate_limiter
 from api.schemas.notes import BookSummaryOut, CategoryOut
 from apps.accounts.models import User
 from apps.search.services import get_home_feed, get_sitemap_entries, search_notes
@@ -68,6 +69,7 @@ class SearchResponseOut(BaseModel):
     total: int
     limit: int
     offset: int
+    next_cursor: str | None = None
     results: list[SearchHitOut] = []
     books: list[BookSummaryOut] = []
     categories: list[CategoryOut] = []
@@ -107,22 +109,30 @@ def search_endpoint(
     author: str | None = Query(default=None, max_length=64),
     limit: int = Query(default=20, ge=1, le=50),
     offset: int = Query(default=0, ge=0),
+    cursor: str | None = Query(default=None),
     viewer: User | None = Depends(get_current_user),
 ):
     """Search visible notes, books, categories, and developer profiles."""
-    client_ip = request.client.host if request.client else "unknown"
+    client_ip = get_client_ip(request)
     rate_key = f"search:user:{viewer.id}" if viewer else f"search:ip:{client_ip}"
     search_rate_limiter.check(rate_key)
 
-    return search_notes(
-        viewer,
-        q=q,
-        tag=tag,
-        category=category,
-        author=author,
-        scope=scope,
-        search_type=type,
-        limit=limit,
-        offset=offset,
-    )
+    try:
+        return search_notes(
+            viewer,
+            q=q,
+            tag=tag,
+            category=category,
+            author=author,
+            scope=scope,
+            search_type=type,
+            limit=limit,
+            offset=offset,
+            cursor=cursor,
+        )
+    except ValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail={"error": {"code": "invalid_cursor", "message": str(exc)}},
+        ) from None
 

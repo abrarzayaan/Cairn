@@ -1,10 +1,12 @@
-from django.contrib.sessions.models import Session
+from django.contrib.sessions.backends.db import SessionStore as DbSessionStore
 from django.core.exceptions import ValidationError
 from django.db import transaction
 
 from apps.accounts.models import User
 from apps.moderation.models import Report
 from apps.notes.models import Book, Note
+from apps.notes.services.cache import invalidate_public_discovery_caches
+from apps.notes.services.counters import sync_book_counters, sync_user_counters
 
 VALID_REPORT_REASONS = {"spam", "abuse", "copyright", "other"}
 
@@ -50,7 +52,11 @@ def hide_note(note: Note, reason: str) -> Note:
         raise ValidationError("A reason is required to hide a note.")
     note.moderation = "hidden"
     note.moderation_note = clean_reason
-    note.save(update_fields=["moderation", "moderation_note"])
+    note.version = (note.version or 1) + 1
+    note.save(update_fields=["moderation", "moderation_note", "version"])
+    sync_book_counters(note.book_id)
+    sync_user_counters(note.author_id)
+    invalidate_public_discovery_caches()
     return note
 
 
@@ -58,7 +64,11 @@ def unhide_note(note: Note) -> Note:
     """Restore a hidden note to 'ok'."""
     note.moderation = "ok"
     note.moderation_note = ""
-    note.save(update_fields=["moderation", "moderation_note"])
+    note.version = (note.version or 1) + 1
+    note.save(update_fields=["moderation", "moderation_note", "version"])
+    sync_book_counters(note.book_id)
+    sync_user_counters(note.author_id)
+    invalidate_public_discovery_caches()
     return note
 
 
@@ -70,6 +80,9 @@ def hide_book(book: Book, reason: str) -> Book:
     book.moderation = "hidden"
     book.moderation_note = clean_reason
     book.save(update_fields=["moderation", "moderation_note"])
+    sync_book_counters(book.id)
+    sync_user_counters(book.author_id)
+    invalidate_public_discovery_caches()
     return book
 
 
@@ -78,11 +91,22 @@ def unhide_book(book: Book) -> Book:
     book.moderation = "ok"
     book.moderation_note = ""
     book.save(update_fields=["moderation", "moderation_note"])
+    sync_book_counters(book.id)
+    sync_user_counters(book.author_id)
+    invalidate_public_discovery_caches()
     return book
 
 
 def invalidate_user_sessions(user: User) -> int:
-    """Delete all active Django sessions belonging to `user`."""
+    """Delete all active Django sessions (both DB and cache) belonging to `user`."""
+    from importlib import import_module
+
+    from django.conf import settings
+    from django.contrib.sessions.models import Session
+
+    engine_mod = import_module(settings.SESSION_ENGINE)
+    store_cls = getattr(engine_mod, "SessionStore", DbSessionStore)
+
     target_id = str(user.pk)
     deleted = 0
     for session in Session.objects.iterator():
@@ -91,7 +115,7 @@ def invalidate_user_sessions(user: User) -> int:
         except Exception:
             continue
         if str(data.get("_auth_user_id")) == target_id:
-            session.delete()
+            store_cls(session_key=session.session_key).delete()
             deleted += 1
     return deleted
 
@@ -106,6 +130,7 @@ def ban_user(user: User, reason: str) -> User:
     user.banned_reason = clean_reason
     user.save(update_fields=["is_banned", "banned_reason"])
     invalidate_user_sessions(user)
+    invalidate_public_discovery_caches()
     return user
 
 
@@ -114,5 +139,7 @@ def unban_user(user: User) -> User:
     user.is_banned = False
     user.banned_reason = ""
     user.save(update_fields=["is_banned", "banned_reason"])
+    sync_user_counters(user.id)
+    invalidate_public_discovery_caches()
     return user
 

@@ -3,17 +3,27 @@ import logging
 import time
 import uuid
 
+import anyio
 from django.conf import settings
-from django.db import connection
-from fastapi import FastAPI, Request, status
+from django.db import close_old_connections, connection
+from fastapi import Depends, FastAPI, Request, status
 from fastapi.responses import JSONResponse
 
-from api.rate_limit import global_ip_rate_limiter
+from api.rate_limit import get_client_ip, global_ip_rate_limiter
 from api.routers import books, notes, render, reports, search, users
 
 logger = logging.getLogger("cairn.api")
 
 MAX_REQUEST_BODY_BYTES = 1 * 1024 * 1024  # 1 MB per SECURITY_CHECK.md section 9
+
+def db_connection_lifecycle():
+    """Ensure Django closes stale/old DB connections on the exact worker thread handling the request."""
+    close_old_connections()
+    try:
+        yield
+    finally:
+        close_old_connections()
+
 
 api_app = FastAPI(
     title="Cairn API",
@@ -21,6 +31,7 @@ api_app = FastAPI(
     docs_url="/api/docs" if getattr(settings, "ENABLE_API_DOCS", False) else None,
     redoc_url=None,
     openapi_url="/api/openapi.json" if getattr(settings, "ENABLE_API_DOCS", False) else None,
+    dependencies=[Depends(db_connection_lifecycle)],
 )
 
 
@@ -38,10 +49,10 @@ async def security_and_logging_middleware(request: Request, call_next):
             content={"error": {"code": "payload_too_large", "message": "Request body exceeds 1 MB limit."}},
         )
 
-    # Enforce global per-IP rate limit (300/min)
-    client_ip = request.client.host if request.client else "unknown"
+    # Enforce global per-IP rate limit (300/min) off the event loop
+    client_ip = get_client_ip(request)
     try:
-        global_ip_rate_limiter.check(f"ip:{client_ip}")
+        await anyio.to_thread.run_sync(global_ip_rate_limiter.check, f"ip:{client_ip}")
     except Exception as exc:
         status_code = getattr(exc, "status_code", status.HTTP_429_TOO_MANY_REQUESTS)
         detail = getattr(
